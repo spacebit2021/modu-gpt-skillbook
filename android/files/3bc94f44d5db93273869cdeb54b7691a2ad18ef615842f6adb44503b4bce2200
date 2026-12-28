@@ -1,0 +1,14 @@
+// 지금 쓰는 스킬북의 번호와, 공개 저장소에 새것이 나와 있는지. 화면에 보여 주기만 한다: 받고 서명을 확인하는 일은 앱(app/node/book.mjs)이 켤 때 한다
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+const json = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+export function makeBookVersion({ project, get = fetch, now = Date.now, every = 300000 }) {
+  let at = -Infinity, last = null;
+  return async () => {
+    const c = json(join(project, "phone", "book.json")), app = json(join(project, "package.json"))?.version ?? "", src = c ?? json(join(project, "app", "book.json")); if (!src?.version) return null;
+    if (!c) return { version: src.version, app, note: "" };   // PC: 스킬북을 따로 받지 않는다
+    if (now() - at > every) { at = now(); try { const r = await get(`${c.url}book.txt`, { cache: "no-store", signal: AbortSignal.timeout(4000) }), m = /^modu-book 1\n(\d+) (\d+)\n/m.exec(r.ok ? await r.text() : ""); last = m && { version: +m[1], api: +m[2] }; } catch { last = null; } if (!last) at = now() - every + 30000; }
+    const note = !last ? "새 스킬북이 있는지 확인하지 못했습니다" : last.version <= c.version ? "최신입니다" : last.api === c.api ? `새 스킬북 ${last.version} 이(가) 있습니다. 앱에서 '끄기' 를 누르고 다시 열면 바뀝니다` : `새 스킬북 ${last.version} 은(는) 앱을 새로 깔아야 받습니다`;
+    return { version: c.version, app, note };
+  };
+}

@@ -28,6 +28,7 @@ import { WRITER, isCancel, makeWaiting, smsAnswer, smsAsk } from "./sms.mjs";
 import { callBrowse, readTab } from "./peek.mjs";
 import { photoHelp } from "./photo-help.mjs";
 import { makeMisses } from "./misses.mjs";
+import { makeBookVersion } from "./book-version.mjs";
 import { createNetQueue } from "./net-queue.mjs";
 import { FAR_PORT, GATE_PORT, browseClient, gateServer, makeGate, sessionOf, toRouter } from "./browse-gate.mjs";
 import { NO_WEB, OFFER, SYSTEM as SEARCH_SYSTEM, answerPrompt, askedQuery, cleanFound, enginesFor, needsContext, noNeed, queryOf, refsOf, scrub, search, sourcesOf, today, wantsSearch } from "./websearch.mjs";
@@ -360,6 +361,7 @@ async function drawDrills() { for (const s of skills.all()) if (s.base !== "esta
 const realEsta = (st) => !!st && !st.skill && !st.variant;
 /** 이 실행에서 본 화면으로 고칠 연습 사이트. 연습 중이거나 물려받은 스킬이면 null */
 // 완성한 스킬 보내기: 사용자가 처음 한 번 허락하면 그 뒤로는 저절로 보낸다. 받는 주소(share-url.txt)가 없으면 묻지도 않는다
+const bookVersion = makeBookVersion({ project: PROJECT });
 const share = makeShare({ url: () => IN_GUEST ? null : urlOf(join(UI, "share-url.txt")), load: () => localSettings(), save: (v) => writeFile(join(UI, "local.json"), JSON.stringify(v, null, 2) + "\n", "utf8"), out: join(UI, "share-out"),
   find: (id) => { const errors = misses.list(id), app = appVersion(); if (id === "esta") return errors.length ? { only: "errors", skill: { id, title: "ESTA" }, errors, app } : null; const s = skills.get(id); if (!s || s.base === "esta" || fromBook(USER_SKILLS, id)) return null; const p = practiceOf(id).pages(); return { skill: s, tests: skills.tests(id), pages: p.pages, final: p.final, errors, app }; } });
 const lessonOf = (st) => realEsta(st) ? practice : st?.skill && !st.drill && skills.get(st.skill) ? practiceOf(st.skill) : null;
@@ -1207,6 +1209,7 @@ createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     // 이 PC 에만 두는 설정(내보내기 메일 주소). git 에 올리지 않는다
+    if (url.pathname === "/book-version" && req.method === "GET") return send(res, 200, await bookVersion() ?? {});
     if (url.pathname === "/settings" && req.method === "GET") {
       const j = await localSettings(), mine = !!await storedKey(req), pick = await modelFor(req, mine || url.searchParams.get("mykey") === "1");
       return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", chatgpt: isLocal(req) && !lite(req) && !IN_GUEST ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });

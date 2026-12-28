@@ -91,7 +91,7 @@ function keep() {
 </style>
 </head>
 <body>
-<header><b>스킬 제작 v2</b><label id="whichBox">만들 스킬 <select id="which"><option value="">새 스킬</option><option value="esta">ESTA</option></select></label><label>만드는 AI <select id="by"><option value="chatgpt">ChatGPT (기본)</option><option value="exaone">모두의 AI</option><option value="mix">섞어 쓰기: 모두의 AI 초안 → ChatGPT 검토</option></select></label><span>실행은 대화창의 모두의 쥐피티가 합니다</span><a href="/web/index.html">모두의 쥐피티 대화창</a></header>
+<header><b>스킬 제작 v2</b><b id="bookVer"></b><label id="whichBox">만들 스킬 <select id="which"><option value="">새 스킬</option><option value="esta">ESTA</option></select></label><label>만드는 AI <select id="by"><option value="chatgpt">ChatGPT (기본)</option><option value="exaone">모두의 AI</option><option value="mix">섞어 쓰기: 모두의 AI 초안 → ChatGPT 검토</option></select></label><span>실행은 대화창의 모두의 쥐피티가 합니다</span><a href="/web/index.html">모두의 쥐피티 대화창</a></header>
 <main>
   <section aria-label="제작 대화">
     <h2>제작 대화창</h2>
@@ -280,6 +280,7 @@ async function loadMiss(more = {}) {
 }
 $("missFix").onclick = async () => { if (!miss.gpt) $("by").value = "exaone"; await tell(miss.ask); };   // ChatGPT 에 로그인하지 않았으면 모두의 쥐피티가 한다
 $("missClear").onclick = () => loadMiss({ clear: true });
+fetch(BRIDGE + "/book-version", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j.version) { $("bookVer").textContent = `스킬북 ${j.version}`; $("bookVer").title = j.note; } }).catch(() => {});
 let orderBase = "";
 async function loadOrder() {
   const r = await fetch(esta ? "/vm-tasks/esta/order.txt" : `/user-skills/${which}/order.txt`, { cache: "no-store" }).catch(() => null); if (!r || (!r.ok && (esta || r.status !== 404))) return;
