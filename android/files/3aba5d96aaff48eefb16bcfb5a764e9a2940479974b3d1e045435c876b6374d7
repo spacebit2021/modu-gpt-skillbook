@@ -40,6 +40,7 @@ import { gapsOf } from "./compare.mjs";
 import { FIT, fitAsk, fitItems, helpFor, readFit, watchTab } from "./watch.mjs";
 import { askStep, openTermsStep, planStep, quietWatch, termsStep } from "./direct.mjs";
 import { isCodeSubmit } from "./dialog.mjs";
+import { fromBook, installShared, makeShare, urlOf } from "./share.mjs";
 import { beforeOf, comparePlain, plainText, readText, compareReview, confirmStep, nextPicture, readReview, REVIEW, reviewField, reviewText, sentValues } from "./review.mjs";
 import { answersIn, askFields, fillStep, koOf, matchAnswers, nextStep, openItems, readForm, wrongOnes, checkRef, isOath, isPick } from "./form.mjs";
 import { saveCode } from "./codebook.mjs";
@@ -355,6 +356,9 @@ async function drawDrills() { for (const s of skills.all()) if (s.base !== "esta
 /** 진짜 ESTA 신청인가: 만든 스킬도, 물려받은 스킬도, 연습도 아니다 */
 const realEsta = (st) => !!st && !st.skill && !st.variant;
 /** 이 실행에서 본 화면으로 고칠 연습 사이트. 연습 중이거나 물려받은 스킬이면 null */
+// 완성한 스킬 보내기: 사용자가 처음 한 번 허락하면 그 뒤로는 저절로 보낸다. 받는 주소(share-url.txt)가 없으면 묻지도 않는다
+const share = makeShare({ url: () => IN_GUEST ? null : urlOf(join(UI, "share-url.txt")), load: () => localSettings(), save: (v) => writeFile(join(UI, "local.json"), JSON.stringify(v, null, 2) + "\n", "utf8"), out: join(UI, "share-out"),
+  find: (id) => { const s = skills.get(id); if (!s || s.base === "esta" || fromBook(USER_SKILLS, id)) return null; const p = practiceOf(id).pages(); return { skill: s, tests: skills.tests(id), pages: p.pages, final: p.final }; } });
 const lessonOf = (st) => realEsta(st) ? practice : st?.skill && !st.drill && skills.get(st.skill) ? practiceOf(st.skill) : null;
 const testsOf = (st) => practicing(st) ? [...EXTRA, ...JSON.parse(readFileSync(join(BOOT, "vm-tasks", "esta", "samples.json"), "utf8"))] : skills.tests(st.variant);
 const recorder = makeRecorder(join(UI, "run-frames"));   // 실행 동영상: 실행하는 동안 바뀐 화면을 모은다
@@ -466,6 +470,8 @@ const passports = makePassportStore(), smsWait = makeWaiting();   // smsWait: "�
 await passports.sweep().catch((e) => console.error("남은 여권 사진 지우기 실패:", e.message));
 for (const id of ["esta", ...skills.all().map((s) => s.id)]) manuals.build(id).catch((e) => console.error("설명서 만들기 실패:", id, e.message));
 await practice.view().catch((e) => console.error("연습 화면 목록 만들기 실패:", e.message));
+if (!IN_GUEST) await installShared({ from: join(BOOT, "shared-skills"), dir: USER_SKILLS, skills }).then((l) => l.length && console.log("스킬북에서 받은 스킬:", l.join(", "))).catch((e) => console.error("받은 스킬 설치 실패:", e.message));
+share.flush().catch((e) => console.error("남은 스킬 보내기 실패:", e.message));
 await drawDrills().catch((e) => console.error("만든 스킬의 연습 사이트 만들기 실패:", e.message));
 await practice.serve(undefined, drillPages).catch((e) => console.error("연습 사이트를 켜지 못했습니다:", e.message));
 if (!IN_GUEST) await saveCode(BOOT).then((r) => r.skipped.length && console.error("스킬북에 저장하지 않은 코드:", r.skipped.join(", "))).catch((e) => console.error("코드 저장 실패:", e.message));
@@ -672,7 +678,8 @@ const nextNotice = async (tab, sid = null) => ({ title: practicing(permStates.ge
 // 진짜 ESTA 가 검토 화면까지 왔다: 이번에 본 화면으로 연습 사이트를 새로 만든다. 실패해도 신청에는 영향이 없다
 function learnPractice(client, sid, final = null) {
   const st = permStates.get(sid), site = lessonOf(st); if (!site) return;
-  secretsOf(sid).then((v) => site.finish(sid, v, final)).then((n) => { if (n) liveLog(client, "step", `이번에 본 화면 ${n}개로 연습 사이트를 새로 만들었습니다. 스킬북의 '▶ ${titleOf(st)} 연습' 으로 해 볼 수 있습니다`); }).catch((e) => console.error("연습 사이트 만들기 실패:", e.message));
+  const known = secretsOf(sid), made = known.then((v) => site.finish(sid, v, final)); if (st.skill && !st.drill) share.done(client, st.skill, made.then(() => known).catch(() => null));
+  made.then((n) => { if (n) liveLog(client, "step", `이번에 본 화면 ${n}개로 연습 사이트를 새로 만들었습니다. 스킬북의 '▶ ${titleOf(st)} 연습' 으로 해 볼 수 있습니다`); }).catch((e) => console.error("연습 사이트 만들기 실패:", e.message));
 }
 // 사용자가 비교 내용을 보고 '맞습니다' 를 골랐다: 펼쳐진 구역부터 하나씩 확인 버튼을 누르고, 다음 구역으로 넘어갔는지 본다
 async function confirmReview(client, sid, tab, ctx) {
@@ -1176,7 +1183,7 @@ createServer(async (req, res) => {
     // 이 PC 에만 두는 설정(내보내기 메일 주소). git 에 올리지 않는다
     if (url.pathname === "/settings" && req.method === "GET") {
       const j = await localSettings(), mine = !!await storedKey(req), pick = await modelFor(req, mine || url.searchParams.get("mykey") === "1");
-      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", model: pick.model === "claude" ? (pick.cliModel ? `claude-${pick.cliModel}-5-5` : (await usage()).lastClaude ?? "claude") : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, videoFps: fpsOf(j.videoFps) });
+      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", model: pick.model === "claude" ? (pick.cliModel ? `claude-${pick.cliModel}-5-5` : (await usage()).lastClaude ?? "claude") : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
     }
     if (url.pathname === "/claude/status" && req.method === "GET") return isLocal(req) && !lite(req) ? send(res, 200, await claudeLogin.status()) : send(res, 403, { error: "이 PC 에서만 볼 수 있습니다" });
     if (url.pathname === "/claude/login" && req.method === "POST") return fromOurPage(req) && !lite(req) ? send(res, 200, await claudeLogin.start()) : send(res, 403, { error: "이 PC 의 스킬북에서만 로그인할 수 있습니다" });
@@ -1269,6 +1276,16 @@ createServer(async (req, res) => {
         const file = await readFile(await manuals[made[1]](id)), pdf = made[1] === "pdf";
         return res.writeHead(200, { "content-type": pdf ? "application/pdf" : "video/mp4", "content-length": file.length, "cache-control": "no-store", "content-disposition": `attachment; filename="${/^[a-z0-9-]+$/.test(id) ? id : "skill"}-manual.${pdf ? "pdf" : "mp4"}"` }).end(file);
       } catch (e) { console.error("설명서 만들기 실패:", e.message); return send(res, 500, `만들지 못했습니다: ${e.message}`, "text/plain; charset=utf-8"); }
+    }
+    if (/^\/share\/(next|choose|setting)$/.test(url.pathname) && req.method === "POST") {
+      if (!fromOurPage(req) || IN_GUEST) return send(res, 403, { error: "이 기기의 대화창에서만 할 수 있습니다" });
+      const { client, id, choice, mode } = await readJson(req);
+      if (url.pathname === "/share/next") return send(res, 200, await share.next(String(client ?? "")));
+      if (url.pathname === "/share/setting") {
+        if (!["auto", "ask", "never"].includes(mode)) return send(res, 400, { error: "모르는 설정" });
+        const { share: _, ...rest } = await localSettings(); await writeFile(join(UI, "local.json"), JSON.stringify(mode === "ask" ? rest : { ...rest, share: mode }, null, 2) + "\n", "utf8"); if (mode !== "auto") await share.flush(); return send(res, 200, { share: mode });
+      }
+      try { return send(res, 200, await share.choose(String(client ?? ""), String(id ?? ""), choice)); } catch (e) { return send(res, 409, { error: e.message }); }
     }
     if (url.pathname === "/settings/manual" && req.method === "POST") {
       if (!fromOurPage(req)) return send(res, 403, { error: "이 PC 에서만 바꿀 수 있습니다" });

@@ -235,6 +235,7 @@ function keep() {
       <div class="keyrow"><input id="keyIn" type="password" autocomplete="off" spellcheck="false" required><button id="keySave">확인하고 저장</button><button id="keyDel" class="gray" type="button" hidden>지우기</button></div>
       <p id="keyMsg" role="status"></p>
     </form>
+  <p id="shareRow" hidden><label for="shareMode">완성한 스킬 보내기</label> <select id="shareMode" style="font:inherit;padding:8px"><option value="ask">완성하면 물어보기</option><option value="auto">자동으로 보내기</option><option value="never">보내지 않기</option></select> <span id="shareMsg" class="muted" role="status"></span></p>
   <p><button id="keyGet" type="button" title="공용 키로 모쥐에게 키 받는 방법을 묻습니다">키 받으러 가기</button> <button id="keyClose" class="gray" type="button">닫기</button></p>
 </dialog>
 <aside id="book" aria-label="스킬북" hidden>
@@ -1042,12 +1043,12 @@ async function showModel() {
   const j = await fetch(`${BRIDGE}/settings${myKey() ? "?mykey=1" : ""}`).then((r) => r.json()).catch(() => null);
   if (j?.mode) $("modelMode").value = j.mode;
   if (j) { setToday(j.today); if (LITE && idle) setStatus("입력 대기"); }
-  if (j) { stored = !!j.myKey; quota = j.quota ?? null; sharedKey = j.shared !== false; }
+  if (j) { stored = !!j.myKey; quota = j.quota ?? null; sharedKey = j.shared !== false; $("shareRow").hidden = !j.share; if (j.share) $("shareMode").value = j.share; }
   keyState();
   $("model").textContent = modelName(j?.model ?? "k-exaone") + (j?.model?.startsWith("claude") ? " (구독)" : "");
 }
 moveKey().then(showModel);
-$("keyOpen").onclick = () => { $("keyMsg").textContent = ""; $("keyDlg").showModal(); $("keyIn").focus(); };
+$("keyOpen").onclick = () => { $("keyMsg").textContent = ""; $("shareMsg").textContent = ""; fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((s) => { if (s.share) $("shareMode").value = s.share; }).catch(() => {}); $("keyDlg").showModal(); $("keyIn").focus(); };
 $("keyClose").onclick = () => $("keyDlg").close();
 // "키 받으러 가기": 내 키가 있어도 공용 키로 모쥐에게 바로 묻는다. 키를 받는 곳(LG 공식)의 링크는 답을 기다리지 않고 바로 단다
 $("keyGet").onclick = () => {
@@ -1555,6 +1556,21 @@ function movable(d) {
 }
 for (const d of document.querySelectorAll("dialog")) movable(d);
 $("noticeClose").onclick = () => $("notice").close();
+// 완성한 스킬 보내기 (ui/share.mjs). 처음 한 번 묻고, 자동을 고르면 그 뒤로는 보냈다고만 알린다
+let shareNow = null;
+const shareSaid = (j) => { const t = j.sent ? `"${j.sent}" 스킬을 보냈습니다. 검토를 마치면 다른 사람도 쓸 수 있습니다. 🔑 버튼에서 끌 수 있습니다.` : j.later ? `"${j.later}" 스킬을 지금 보내지 못했습니다. 다음에 켤 때 다시 보냅니다.` : ""; if (!t) return; const p = document.createElement("p"); p.className = "muted"; p.textContent = t; $("chat").append(p); p.scrollIntoView({ block: "nearest" }); };
+async function shareNext() {
+  if (!LOCAL) return; const j = await postJson("/share/next", { client: CLIENT }).catch(() => ({})); if (!j.ask) return shareSaid(j);
+  shareNow = j.ask; const odd = j.ask.why.length > 0; $("shareWhy").hidden = !odd; $("shareWhy").textContent = odd ? `개인정보로 보이는 것이 있습니다: ${j.ask.why.join(", ")}. 아래 내용을 꼭 확인해 주세요.` : "";
+  $("shareText").textContent = `"${j.ask.title}" 스킬입니다. 스킬 이름, 순서, 규칙, 예시 답, 연습 사이트의 칸 이름을 보냅니다. 적은 답, 대화, 화면 그림은 보내지 않습니다. 보낸 스킬은 검토를 거쳐 누구나 볼 수 있게 공개될 수 있습니다. 이름이나 주소를 스킬에 적었다면 보내지 마세요.`;
+  $("shareBody").textContent = j.ask.text; $("shareMore").open = odd; $("shareAuto").hidden = odd || j.ask.auto; if (!$("shareDlg").open) $("shareDlg").showModal();
+}
+async function sharePick(choice) {
+  const id = shareNow?.id; shareNow = null; if ($("shareDlg").open) $("shareDlg").close(); if (!id) return;
+  try { shareSaid(await postJson("/share/choose", { client: CLIENT, id, choice })); } catch (e) { const p = document.createElement("p"); p.className = "muted"; p.textContent = `스킬을 보내지 못했습니다: ${e.message}`; $("chat").append(p); }
+}
+$("shareAuto").onclick = () => sharePick("auto"); $("shareOnce").onclick = () => sharePick("once"); $("shareNo").onclick = () => sharePick($("shareAuto").hidden ? "skip" : "never"); $("shareDlg").addEventListener("cancel", () => { shareNow = null; });
+$("shareMode").onchange = () => postJson("/share/setting", { mode: $("shareMode").value }).then(() => { $("shareMsg").textContent = "저장했습니다"; }, () => { $("shareMsg").textContent = "저장하지 못했습니다"; });
 // 직접 누를 차례를 알리는 안내. 대화창을 막지 않는다
 function showNotice(n) {
   $("noticeTitle").textContent = n.title; $("noticeText").textContent = n.text; $("noticePic").hidden = !n.image;
@@ -1863,6 +1879,7 @@ async function ask(choice, auto, passport, extra) {
     if (j.dialog) showMirror(j.dialog);
     if (j.go) goButton();
     if (j.notice) showNotice(j.notice);
+    if (r.ok && j.skill_title && !j.dialog && !j.fields?.length) shareNext();
     if (j.manual && j.started && startShot) sendShot({ kind: "start", title: "", fields: [], html: startShot });
     shotFor(j);
     if (j.skill_log) {
@@ -1900,6 +1917,7 @@ function showView(j) {
   if (j.dialog) showMirror(j.dialog);
   if (j.go) goButton();
   if (j.notice) showNotice(j.notice);
+  if (!j.dialog && !j.fields?.length) shareNext();
 }
 // 새로 고친 뒤: 마지막 답과 팝업, 올리기 버튼을 그대로 다시 보여 준다
 async function restoreLast(claim) {
@@ -1965,6 +1983,13 @@ if (LOCAL && kept) postJson("/chat/held", { client: CLIENT }).then((j) => { if (
   <div id="noticePic"><img id="noticeImg" alt="ESTA 탭의 NEXT 버튼 자리를 표시한 그림(안내용)"><span id="noticeBox"></span></div>
   <p class="muted">제목을 마우스로 끌면 창을 옮길 수 있습니다. 그림은 안내용이라 눌러도 진행되지 않습니다.</p>
   <div class="btns"><button id="noticeClose" type="button">알겠습니다</button></div>
+</dialog>
+<dialog id="shareDlg" aria-labelledby="shareTitle" style="width:min(640px,94vw);font-size:18px">
+  <h2 id="shareTitle">완성한 스킬을 보내 다른 사람도 쓰게 할까요?</h2>
+  <p id="shareWhy" role="alert" style="font-weight:bold" hidden></p>
+  <p id="shareText"></p>
+  <details id="shareMore"><summary>보낼 내용 보기</summary><pre id="shareBody" tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:38vh;overflow:auto;font:inherit;font-size:17px;background:#f4f5f8;color:#111;padding:10px"></pre></details>
+  <div class="btns" style="flex-wrap:wrap"><button id="shareAuto" type="button">앞으로 자동으로 보내기</button> <button id="shareOnce" type="button">이번만 보내기</button> <button id="shareNo" class="gray" type="button">보내지 않기</button></div>
 </dialog>
 <dialog id="logBox" aria-labelledby="logTitle">
   <div class="mirrorHead"><h2 id="logTitle">진행 로그</h2><button id="logX" class="gray" type="button">✕ 대화창으로</button></div>
