@@ -1212,7 +1212,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/book-version" && req.method === "GET") return send(res, 200, await bookVersion() ?? {});
     if (url.pathname === "/settings" && req.method === "GET") {
       const j = await localSettings(), mine = !!await storedKey(req), pick = await modelFor(req, mine || url.searchParams.get("mykey") === "1");
-      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", chatgpt: isLocal(req) && !lite(req) && !IN_GUEST ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
+      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", chatgpt: isLocal(req) && !IN_GUEST ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
     }
     // 라우터만 부른다: 스킬을 ChatGPT 로 돌릴 때의 한 단계. 브라우저의 요청(Origin 있음)과 값이 다른 요청은 받지 않는다
     if (url.pathname === "/chatgpt/step" && req.method === "POST") {
@@ -1222,7 +1222,7 @@ createServer(async (req, res) => {
     }
     // ChatGPT(VM 의 Codex): 사용자의 계정으로 묻는 길이라 이 기기의 우리 화면에서만 된다
     if (url.pathname.startsWith("/chatgpt/") && req.method === "POST") {
-      if (!fromOurPage(req) || lite(req)) return send(res, 403, { error: "이 기기의 대화창에서만 쓸 수 있습니다" });
+      if (!fromOurPage(req)) return send(res, 403, { error: "이 기기의 대화창에서만 쓸 수 있습니다" });   // 127.0.0.1 의 간단한 화면에서도 된다
       const j = await readJson(req), op = url.pathname.slice(9), vm = myVm(String(j.client ?? ""));
       if (!vm && op === "logout") { await gpt.forget(); return send(res, 200, { login: false }); }   // 모쥐 가 꺼져 있어도 이 기기에서 지운다
       if (!vm && op === "state") return send(res, 200, { here: null, login: await gpt.has() });

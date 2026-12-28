@@ -1,6 +1,6 @@
-Y5hRQBBmSQPig68qdA2B59oImUnq3rxcS50p7dgjqh8vY607lvBQpcAQKSHJ1iOhJJTcuCxk4et7p5JH+lVEAg==
+UNfhCPjXTt5azkyatDfDEuZIdOKZgxdqTjRjVYkK9kR8QhY/jB3lMoIZMF93MesipcKUxZ6VUSKEvA3960biDQ==
 modu-book 1
-8 6
+9 6
 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570 3 boot-wcpu/shared-skills/index.json
 e88890cf57abedc271bb089fbbd4b7fb51408c7c6c230b0cb44444b2ae2e6bd6 3124 boot-wcpu/skillbook/build.mjs
 da03933b7d2420dfdaa2e5d6893765519d8a3dc226c96a72ad9c1e6804da9470 2631 boot-wcpu/skillbook/esta/index.html
@@ -41,7 +41,7 @@ e2842c323474a42a9fd563ce6ea8b0eb2064e39a26b42f6482c38b86f5f10d7e 5596 boot-wcpu/
 15de3839471c0feef9edaad9d05c220b1b672ffebb3408ed4e11c6942c7a52c1 7109 boot-wcpu/ui/about.mjs
 f04b28d64a47bf2b02af2887befbde191aace23e43a074fd90d8423628ff9cd5 889 boot-wcpu/ui/away.mjs
 3bc94f44d5db93273869cdeb54b7691a2ad18ef615842f6adb44503b4bce2200 1560 boot-wcpu/ui/book-version.mjs
-32c8adba69e821650c62a4c3a1e7872a5cd21d080b1c5d16c82b4df51534bc07 206395 boot-wcpu/ui/bridge.mjs
+4b93e354964b068b2e6f7967c662095b0d8745cb7dd918813a57f6fbaef5c10d 206420 boot-wcpu/ui/bridge.mjs
 2d805b5108755d4d7514a720753a3332458a76429f1e58a49135812e88603f58 16118 boot-wcpu/ui/browse-gate.mjs
 8ed9cac6a9f25e21c934327ff77a6f6e37d96a724d1fce4fa03842868864fb33 3566 boot-wcpu/ui/call.mjs
 b6fc78ecf7f247f36f507599823a57bab5b8648ae84db43d21b3182e79f7b155 1114 boot-wcpu/ui/callname.mjs
