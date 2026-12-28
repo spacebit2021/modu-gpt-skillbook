@@ -82,7 +82,7 @@ function keep() {
   .dlLogo { display: none; }   /* 준비 창: 평소에는 로고와 막대만, 이상이 있으면(calm 을 뗀다) 자세한 내용을 보여 준다 */
   #dlDlg.calm { background: #223344; color: #fff; border: 0; outline: 0; width: min(280px, 80vw) !important; } #dlDlg.calm::backdrop { background: #223344; } #dlDlg.calm > * { display: none; }
   #dlDlg.calm > .dlLogo { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 8px; } .dlLogo b { font-size: 22px; } .dlLogo progress { width: 100%; accent-color: #99ffdd; }
-  body.lite .fullOnly, body.lite [data-mode=skill], body.lite [data-mode=vm], body.lite [data-mode=gpt], body.lite #skillTools, body.lite #vmTools, body.lite #place, body.lite #dlTotal, body.lite #detail, body.lite [data-mode=general], body.lite #tok { display: none; }   /* 127.0.0.1 로 열면 대화만 */
+  body.lite .fullOnly, body.lite [data-mode=skill], body.lite [data-mode=vm], body.lite #gptGo, body.lite #skillTools, body.lite #vmTools, body.lite #place, body.lite #dlTotal, body.lite #detail, body.lite [data-mode=general], body.lite #tok { display: none; }   /* 127.0.0.1 로 열면 대화만 */
   #termKeys { display: none; }   /* 휴대폰 키보드에 없는 키 */
   section h2 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid #eee; }
   .row { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #eee; }
@@ -110,7 +110,7 @@ function keep() {
   input, textarea { flex: 1; padding: 8px; font: inherit; border: 1px solid #ccc; border-radius: 6px; }
   textarea { resize: none; height: 56px; }
   button { padding: 8px 14px; border: 0; border-radius: 6px; background: #3b6fd8; color: #fff; cursor: pointer; font: inherit; }
-  button.gray { background: #777; }
+  button.gray { background: #777; } .row:has(> #gptGo) { flex-wrap: wrap; } .row > :is(#detail, #logOpen, #gptGo) { white-space: nowrap; padding-left: 10px; padding-right: 10px; } #gptGo[aria-pressed=true] { background: #9fd; color: #123; font-weight: 600; }
   button:disabled { background: #aaa; }
   pre { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; word-break: break-all; font: 13px/1.45 Consolas, monospace; background: #111; color: #ddd; }
   #chat { flex: 1; overflow: auto; padding: 12px 14px; }
@@ -283,7 +283,7 @@ function keep() {
   </section>
   <section>
     <h2 id="chatTitle">대화창 <span class="onlyGpt">(ChatGPT) <span class="model">· 사용 중: ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span><span id="tok" role="status"></span><span id="total"></span></span></h2>
-    <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button></div>
+    <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button> <button id="gptGo" class="gray" type="button" aria-pressed="false" title="내 ChatGPT 계정으로 답합니다. 다시 누르면 모두의 쥐피티로 돌아갑니다" hidden>ChatGPT 연결</button></div>
     <div id="chat"><div id="passRow" hidden><b id="passTitle"></b><p id="passHelp"></p><button id="passBtn" type="button">여권 올리기</button> <button id="passFake" type="button" class="gray" hidden>연습용 사진 쓰기</button><input id="passFile" type="file" accept="image/jpeg,image/png" hidden><p id="passMsg" class="muted" role="status"></p></div></div>
     <div class="row">
       <textarea id="msg" placeholder="질문 입력 (Ctrl+Enter 로 보냄)"></textarea>
@@ -293,7 +293,6 @@ function keep() {
       <button type="button" data-mode="general" class="on" aria-pressed="true">일반</button>
       <button type="button" data-mode="skill" aria-pressed="false">SKILL</button>
       <button type="button" data-mode="vm" aria-pressed="false">모쥐</button>
-      <button type="button" data-mode="gpt" aria-pressed="false" title="내 ChatGPT 계정으로 답합니다. 모쥐 안의 Codex 가 돕니다" hidden>ChatGPT</button>
       <button type="button" id="fontBig" title="누를 때마다 글씨 크기가 바뀝니다">글씨: 크게</button>
       <button type="button" id="webOn" class="on" aria-pressed="true" title="기본은 질문을 네이버와 구글에서 찾아 답합니다(인사, 계산, 번역은 빼고). 누르면 필요할 때만 찾습니다.">웹 검색: 기본</button>
     </nav>
@@ -900,6 +899,8 @@ function setMode(m) {
   if (LITE) m = "general";
   mode = m;
   $("webOn").hidden = mode !== "general";
+  $("gptGo").hidden = !LOCAL || LITE || (mode !== "general" && mode !== "gpt");   // 일반 대화에서만. 이 기기의 계정이라 다른 기기에서 연 화면에는 없다
+  $("gptGo").setAttribute("aria-pressed", String(mode === "gpt")); $("gptGo").textContent = mode === "gpt" ? "ChatGPT 켜짐" : "ChatGPT 연결";
   for (const b of document.querySelectorAll(".modes button[data-mode]")) { const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
   // SKILL: 스킬북 패널은 열지 않는다. 질문을 보낼 때 브리지가 스킬을 먼저 찾는다
   $("bookVer").hidden = true; if (mode === "skill") bookVer();
@@ -914,7 +915,14 @@ function setMode(m) {
   else { showBook(false); showTerm(false); }
 }
 for (const b of document.querySelectorAll(".modes button[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
-document.querySelector("[data-mode=gpt]").hidden = !LOCAL;   // 이 기기의 계정이라 다른 기기에서 연 화면에는 없다
+// 진행 로그 옆의 "ChatGPT 연결": 로그인하지 않았으면 바로 로그인을 안내하고, 다시 누르면 일반으로 돌아간다
+$("gptGo").onclick = async () => {
+  if (mode === "gpt") return setMode("general");
+  setMode("gpt");
+  const login = await fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((j) => j.chatgpt?.login).catch(() => null);
+  if (login === false && mode === "gpt" && !$("ask").disabled && !$("chat").contains($("gptBox"))) showGptLogin();
+};
+$("gptGo").hidden = !LOCAL || LITE;
 let webOn = localStorage.getItem("web-search") !== "auto";   // 기본은 웹 검색. 끄면 필요할 때만
 const showWebOn = () => { $("webOn").classList.toggle("on", webOn); $("webOn").setAttribute("aria-pressed", String(webOn)); $("webOn").textContent = `웹 검색${LITE ? "\n" : ": "}${webOn ? "기본" : LITE ? "가끔" : "필요할 때"}`; };
 $("webOn").onclick = () => { webOn = !webOn; localStorage.setItem("web-search", webOn ? "on" : "auto"); showWebOn(); };
