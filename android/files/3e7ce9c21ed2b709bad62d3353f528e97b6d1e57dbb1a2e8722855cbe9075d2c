@@ -1,0 +1,127 @@
+// 검증 게이트: EXAONE 이 먼저 일하고, 외부 검증 결과(명령 종료 코드, 도구 오류)가
+// 반복해서 실패일 때만 Claude 로 넘긴다. orthonorm 의 gatekeeper / cur_gate 와 같은 원칙으로,
+// 모델의 자기 평가는 보지 않고 밖에서 관찰되는 결과만 본다.
+//
+// 상태를 저장하지 않는다. OpenCode 가 매 요청에 전체 대화를 보내므로 거기서 다시 계산한다.
+// 판정값은 "이번 턴의 최댓값"이라 줄어들지 않는다. 한 번 넘어가면 그 턴이 끝날 때까지 Claude 가 맡고,
+// 사용자가 새 지시를 하면 다시 EXAONE 부터 시작한다.
+
+/** 구독 방식에서 Claude 의 조언 앞에 붙는 표시. 대화에 남아 있으므로 조언을 받았는지 여기서 알 수 있다. */
+export const ADVICE = "[Claude 조언]";
+
+// 도구 결과의 스크린샷은 opencode 가 base64 글자로 바꿔 문자열에 넣는다. 사진 한 장이 수십만 글자라
+// 텍스트 모델에는 뜻이 없고 맥락만 채운다. 1000자 넘게 이어진 base64 는 표시 하나로 바꾼다.
+const BLOB = /(?:data:[\w.+/-]+;base64,)?[A-Za-z0-9+/]{1000,}={0,2}/g;
+const isBlob = (m) => m.startsWith("data:") || (/[0-9]/.test(m) && /[A-Z]/.test(m) && /[a-z]/.test(m));
+export const dropImages = (text) => (typeof text === "string" && text.length > 1000 ? text.replace(BLOB, (m) => (isBlob(m) ? "[이미지 생략]" : m)) : text);
+
+export function textOf(content) {
+  if (typeof content === "string") return dropImages(content);
+  if (!Array.isArray(content)) return "";
+  return dropImages(content.filter((p) => p?.type === "text").map((p) => p.text).join("\n"));
+}
+
+const VERIFY =
+  /\b(pytest|unittest|jest|vitest|mocha|tsc|ctest|make|msbuild|gradlew?|mvn|eslint|ruff|mypy|verilator|yosys)\b|\bnode\s+--test\b|\b(npm|pnpm|yarn|bun|cargo|go|dotnet|deno)\s+(run\s+)?(test|build|check|lint|typecheck|clippy|vet)\b/i;
+// 찾는 것이 없거나 차이가 있을 때 종료 코드 1 을 내는 명령. 실패가 아니다.
+const SEARCH = /^\s*(rg|grep|git\s+(grep|diff)|findstr|diff|test|where|which|pgrep)\b/i;
+
+/** 도구 결과 하나를 "ok" | "fail" | "skip" 으로 나눈다. */
+export function judgeResult(command, output) {
+  const text = output.trim();
+  if (text.startsWith('{"error":')) {
+    // 사용자가 권한을 거절했거나 중단한 것은 모델의 실력과 무관하다.
+    const head = text.slice(0, 300);
+    return /permission|reject|denied by|abort|interrupt/i.test(head) ? "skip" : "fail";
+  }
+  // OpenCode 는 실패한 셸 명령의 맨 끝에만 "Exit code: N" 을 붙인다.
+  const exit = /Exit code: (\d+|unknown)(?: \(\w+\))?["\]}\s]*$/.exec(text);
+  if (!exit || exit[1] === "0") return "ok";
+  if (exit[1] === "1" && SEARCH.test(command)) return "skip";
+  return "fail";
+}
+
+/** 이번 턴이 시작된 위치. 도구 실행 도중 OpenCode 가 끼워 넣은 user 메시지는 새 턴으로 보지 않는다. */
+export function turnStart(messages) {
+  let start = 0;
+  let previous = null; // 직전의 assistant / tool 메시지
+  messages.forEach((m, i) => {
+    if (m.role === "user") {
+      const finished = previous?.role === "assistant" && !previous.tool_calls?.length;
+      if (finished) {
+        start = i;
+        previous = m;
+      }
+    } else if (m.role !== "system") previous = m;
+  });
+  return start;
+}
+
+export function measure(messages) {
+  const turn = messages.slice(turnStart(messages));
+  const calls = new Map();
+  const seen = new Map();
+  const m = { results: 0, fails: 0, toolStreak: 0, verifyStreak: 0, repeats: 0, advices: 0 };
+  let toolRun = 0;
+  let verifyRun = 0;
+
+  for (const msg of turn) {
+    if (msg.role === "assistant" && textOf(msg.content).trimStart().startsWith(ADVICE)) {
+      // 조언을 받았으니 새로 센다. 조언 뒤에도 다시 막히면 한 번 더 묻는다.
+      m.advices++;
+      m.toolStreak = m.verifyStreak = m.repeats = toolRun = verifyRun = 0;
+      seen.clear();
+    }
+    for (const c of msg.tool_calls ?? []) calls.set(c.id, c.function ?? {});
+    if (msg.role !== "tool") continue;
+    const call = calls.get(msg.tool_call_id) ?? {};
+    const output = textOf(msg.content);
+    let command = "";
+    try {
+      command = String(JSON.parse(call.arguments ?? "{}").command ?? "");
+    } catch {
+      // 깨진 인자는 OpenCode 가 오류 결과로 돌려주므로 아래에서 실패로 센다.
+    }
+    m.results++;
+
+    const key = JSON.stringify([call.name, call.arguments, output]);
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+    m.repeats = Math.max(m.repeats, seen.get(key));
+
+    const verdict = judgeResult(command, output);
+    if (verdict === "skip") continue;
+    if (verdict === "fail") m.fails++;
+    toolRun = verdict === "fail" ? toolRun + 1 : 0;
+    m.toolStreak = Math.max(m.toolStreak, toolRun);
+    // 테스트 사이에 파일을 고친 것은 성공으로 치지 않는다. 테스트가 통과해야 0 으로 돌아간다.
+    if (VERIFY.test(command)) {
+      verifyRun = verdict === "fail" ? verifyRun + 1 : 0;
+      m.verifyStreak = Math.max(m.verifyStreak, verifyRun);
+    }
+  }
+  return m;
+}
+
+/** 사용자가 이번 턴에 !claude 또는 !exaone 으로 직접 지정했는지 본다. */
+function override(messages) {
+  let found = null;
+  for (const m of messages.slice(turnStart(messages))) {
+    if (m.role !== "user") continue;
+    const hit = /^\s*!(claude|exaone)\b/i.exec(textOf(m.content));
+    if (hit) found = hit[1].toLowerCase();
+  }
+  return found;
+}
+
+export function decide(model, messages, limits) {
+  const metrics = measure(messages);
+  const to = (route, reason) => ({ route, reason, metrics });
+  if (model === "claude" || model === "exaone") return to(model, "model");
+  const forced = override(messages);
+  // 구독 방식에서 !claude 로 조언을 이미 받았다면, 그 뒤는 평소 기준으로 판정한다.
+  if (forced && !(forced === "claude" && metrics.advices)) return to(forced, "override");
+  if (metrics.verifyStreak >= limits.verifyFails) return to("claude", "verify_failed");
+  if (metrics.toolStreak >= limits.toolFails) return to("claude", "tools_failed");
+  if (metrics.repeats >= limits.repeats) return to("claude", "stuck_repeating");
+  return to("exaone", "default");
+}

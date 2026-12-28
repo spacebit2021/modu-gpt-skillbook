@@ -1,0 +1,71 @@
+// 스킬의 실행 순서(order.txt): 사이트를 열고 첫 확인 창까지 가는 길. 글로 적어 두면 모두의 쥐피티 없이 브리지가 그대로 한다.
+// 순서에는 이름만 있고 코드는 없다. 누를 수 있는지는 perm.mjs 가 매번 따로 판단한다.
+import { copyFile, readFile, rename, writeFile } from "node:fs/promises";
+
+const norm = (t) => String(t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+/** 글을 읽어 { prep, steps, reads } 로. 틀리면 몇 번째 줄이 왜 틀렸는지 알린다. policy: 이 스킬의 허용 정책 */
+export function parseOrder(text, policy, { needClick = true } = {}) {
+  if (typeof text !== "string" || text.length > 8000) throw new Error("실행 순서가 너무 깁니다");
+  const out = { prep: [], steps: [], reads: {} }; let part = "";
+  for (const [i, raw] of text.split(/\r?\n/).entries()) {
+    const l = raw.trim(), bad = (why) => { throw new Error(`${i + 1}번째 줄: ${why}`); };
+    if (!l || l.startsWith("#")) continue;
+    if (/^\[.*\]$/.test(l)) { part = l.slice(1, -1).trim(); if (!["준비물", "실행 순서", "화면에서 읽기"].includes(part)) bad(`모르는 제목 ${l}`); continue; }
+    if (part === "준비물") { out.prep.push(l.replace(/^-\s*/, "")); continue; }
+    const m = /^([^:]{1,20}):\s*(.+)$/.exec(l); if (!m) bad("'이름: 내용' 으로 적어 주세요");
+    if (part === "화면에서 읽기") { out.reads[m[1].trim()] = m[2].trim(); continue; }
+    if (part !== "실행 순서") bad("[실행 순서] 같은 제목 아래에 적어 주세요");
+    const [name, when = ""] = m[2].split("|").map((x) => x.trim()), kind = { 열기: "open", 닫기: "close", 누르기: "click", 멈추기: "stop" }[m[1].trim()];
+    if (!kind) bad("열기, 닫기, 누르기, 멈추기 가운데 하나로 시작해 주세요");
+    if (kind === "open") { let o = null; try { o = new URL(name).origin; } catch { /* 아래에서 알린다 */ } if (!policy.apply.includes(o)) bad(`허용 정책에 있는 신청 사이트만 열 수 있습니다: ${policy.apply.join(", ")}`); }
+    if (kind === "close" && !when) bad("닫기는 '버튼 이름 | 창 제목' 으로 적어 주세요");
+    if ((kind === "click" || kind === "close") && [...policy.agree, ...policy.final].some((w) => norm(name).includes(norm(w)))) bad(`"${name}" 은 사용자만 누르는 버튼입니다`);
+    out.steps.push({ kind, name, when });
+  }
+  const kinds = out.steps.map((s) => s.kind);
+  if (kinds[0] !== "open" || kinds.lastIndexOf("open") !== 0) throw new Error("실행 순서는 '열기' 한 줄로 시작해야 합니다");
+  if (kinds.at(-1) !== "stop" || kinds.indexOf("stop") !== kinds.length - 1) throw new Error("실행 순서는 '멈추기' 한 줄로 끝나야 합니다");
+  if (needClick && !kinds.includes("click")) throw new Error("'누르기' 가 한 줄은 있어야 합니다");
+  return out;
+}
+const buttons = (snap, name) => [...snap.matchAll(/^\s*- (?:button|link) "((?:[^"\\]|\\.)*)" \[ref=(\w+)([^\]]*)\]/gm)].filter((m) => norm(m[1].replace(/\\"/g, '"')) === norm(name) && !/\bdisabled(?!=false)/.test(m[3])).map((m) => m[2]);
+const shows = (snap, title) => [...snap.matchAll(/^\s*- (?:heading|dialog|alertdialog) "((?:[^"\\]|\\.)*)"/gm)].some((m) => norm(m[1].replace(/\\"/g, '"')) === norm(title));
+/** 지금 화면에서 할 일 하나. pressed: 누르기를 몇 번 했는지(Map) */
+export function nextOf(order, { snap, dialog, heading = "", form = false }, pressed) {
+  const stop = order.steps.at(-1).name, clicked = order.steps.every((s) => s.kind !== "click" || pressed.get(s));   // 첫 화면과 제목이 같을 수 있어, 누를 것을 다 누른 뒤에만 제목과 빈칸을 믿는다
+  if (norm(dialog?.title) === norm(stop) || (!dialog && clicked && (norm(heading) === norm(stop) || (norm(stop) === norm(FORM) && form)))) return { kind: "stop" };
+  for (const s of order.steps) if (s.kind === "close" && shows(snap, s.when)) { const ref = buttons(snap, s.name).at(-1); if (ref) return { kind: "click", step: s, ref }; }
+  if (dialog) return { kind: "other" };   // 순서에 없는 창: 사용자에게 보여 준다
+  const clicks = order.steps.filter((s) => s.kind === "click"); if (!clicks.length) return { kind: "wait" };
+  const at = clicks.find((s) => !pressed.get(s)) ?? clicks.at(-1), ref = buttons(snap, at.name)[0];
+  return ref ? { kind: "click", step: at, ref } : { kind: "wait" };
+}
+/** 준비물 글. {수수료} 같은 자리는 화면 글에서 읽어 채운다. 못 읽으면 짐작하지 않는다 */
+export function prepText(order, body = "") {
+  if (!order.prep.length) return "";
+  const page = String(body).replace(/\s+/g, " "), fill = (l) => l.replace(/\{([^}]{1,20})\}/g, (_, k) => {
+    const key = order.reads[k], at = key ? page.indexOf(key) : -1;
+    return (at >= 0 && /^\s*(\S{1,20}?)[.,]?(?=\s|$)/.exec(page.slice(at + key.length))?.[1]) || "(사이트에서 확인해 주세요)";
+  });
+  return `[준비물]\n${order.prep.map((l) => `- ${fill(l)}`).join("\n")}`;
+}
+/** 만든 스킬: 빈칸이 있는 화면이 나오면 멈춘다 */
+export const FORM = "입력 화면";
+export const AUTO = "# 자동으로 저장한 순서";
+/** 모두의 쥐피티가 지나간 길(연 주소와 누른 버튼)을 실행 순서 글로. 그대로 다시 할 수 없으면 null */
+export function orderFrom(title, trail, policy) {
+  const at = (trail ?? []).findLastIndex((x) => x.url); if (at < 0) return null;
+  let u; try { u = new URL(trail[at].url); } catch { return null; }
+  if (/@|[\w-]{20,}/.test(decodeURIComponent(u.search))) return null;   // 한 번만 쓰는 값이나 개인정보일 수 있다
+  u.hash = ""; const names = trail.slice(at + 1).map((x) => String(x.name ?? "").trim());
+  if (names.length > 10 || names.some((n) => !n || n.length > 80 || /[\n|]/.test(n))) return null;
+  const text = `${AUTO}\n# "${title} 실행" 이 성공했을 때 저장했습니다. '코드로 실행' 이면 다음부터 모두의 쥐피티 없이 이 순서로 엽니다.\n# 고쳐도 됩니다. 맨 위 줄을 지우면 자동으로 바꾸지 않습니다.\n\n[실행 순서]\n열기: ${u.href}\n${names.map((n) => `누르기: ${n}\n`).join("")}멈추기: ${FORM}\n`;
+  try { parseOrder(text, policy, { needClick: false }); return text; } catch { return null; }
+}
+export async function saveOrder(file, text, base, policy, opt) {
+  parseOrder(text, policy, opt);
+  const now = await readFile(file, "utf8").catch(() => "");
+  if (now.replaceAll("\r\n", "\n") !== String(base ?? "").replaceAll("\r\n", "\n")) throw new Error("그사이 실행 순서가 바뀌었습니다. 다시 불러온 뒤 고쳐 주세요");
+  if (now) await copyFile(file, `${file}.prev`);   // 바로 앞 순서는 남겨 둔다
+  await writeFile(`${file}.tmp`, text.replaceAll("\r\n", "\n"), "utf8"); await rename(`${file}.tmp`, file);
+}

@@ -1,0 +1,101 @@
+// 다른 기기의 Chrome 을 그 기기의 VM 안에서 도는 릴레이(browse)에 잇는다. 서버 PC 는 8080 하나만 열면 된다.
+//   Chrome 확장 → 서버 PC 8080/extension(serve.mjs) → 8792(makeRelayPool) → 같은 기기의 VM 이 미리 열어 둔 연결(relayTunnel) → VM 의 릴레이
+// 확장은 접속한 포트 번호까지 넣어 서로를 확인한다. 그래서 VM 의 릴레이도 화면과 같은 포트(8080)로 켠다.
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import { join } from "node:path";
+
+const join2 = (a, b) => { for (const [x, y] of [[a, b], [b, a]]) { x.on("error", () => y.destroy()); x.on("close", () => y.destroy()); x.pipe(y); } };
+const shut = (sock, code) => sock.end(`HTTP/1.1 ${code}\r\nConnection: close\r\n\r\n`);
+
+// ---- 서버 PC ----
+/** 서버의 "upgrade" 를 받는다. 기기는 연결해 온 주소(127.b.c.d, serve.mjs 가 붙인다)로 가린다. 같은 주소의 확장과 VM 만 잇는다 */
+export function makeRelayPool({ host = "192.0.2.1:8791", max = 4 } = {}) {
+  const idle = new Map(), seen = new Map(), live = new Map();   // 기기 → 쉬는 연결들, 그 기기의 마지막 VM, 쓰는 중인 확장 연결들
+  const list = (m, k) => m.get(k) ?? m.set(k, []).get(k), drop = (m, k, v) => { const a = list(m, k), i = a.indexOf(v); if (i >= 0) a.splice(i, 1); if (!a.length) m.delete(k); };
+  return (req, sock, head) => {
+    const who = (sock.remoteAddress ?? "").replace(/^::ffff:/, ""); sock.on("error", () => sock.destroy());
+    if (!/^127\./.test(who) || who === "127.0.0.1") return shut(sock, "403 Forbidden");   // 이 PC 의 프로그램이나 웹 페이지
+    if (req.url === "/relay" && req.headers.host === host && !req.headers.origin) {
+      const vm = String(req.headers["x-vm"] ?? "");
+      if (list(idle, who).filter((s) => s.vm === vm).length >= max) return shut(sock, "429 Too Many Requests");
+      // 새 탭에서 VM 을 켰으면 확장을 그 VM 으로 옮긴다. 끊으면 확장이 스스로 다시 붙는다
+      if (seen.get(who) !== vm && !list(seen, "all " + who).includes(vm)) { for (const old of [...list(live, who), ...list(idle, who)]) old.destroy(); list(seen, "all " + who).push(vm); seen.set(who, vm); if (list(seen, "all " + who).length > 50) list(seen, "all " + who).shift(); }
+      sock.vm = vm; sock.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: relay\r\n\r\n");
+      list(idle, who).push(sock); sock.on("close", () => drop(idle, who, sock));
+      sock.once("end", () => sock.destroy()); sock.resume();   // http 서버의 소켓은 상대가 끊어도 스스로 닫히지 않는다
+      return;
+    }
+    if (req.url !== "/extension") return shut(sock, "403 Forbidden");
+    const vm = list(idle, who).findLast((s) => s.vm === seen.get(who)) ?? list(idle, who).at(-1);
+    if (!vm) return shut(sock, "503 Service Unavailable");   // VM 이 꺼져 있다. 확장은 잠시 뒤 다시 온다
+    drop(idle, who, vm); list(live, who).push(sock); sock.on("close", () => drop(live, who, sock));
+    let h = `GET /extension HTTP/1.1\r\n`; for (let i = 0; i < req.rawHeaders.length; i += 2) h += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+    vm.write(h + "\r\n"); if (head.length) vm.write(head); join2(sock, vm);
+  };
+}
+
+/** serve.mjs 가 쓴다: 다른 기기의 확장이 8080 으로 연 WebSocket 을 관문으로 넘긴다. 릴레이는 Host 가 자기 자신일 때만 받는다 */
+export function extensionToGate(req, sock, head, { from, port, gatePort = 8792 }) {
+  sock.on("error", () => sock.destroy());
+  if (!/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin ?? "")) return shut(sock, "403 Forbidden");   // 웹 페이지는 이 출처를 흉내 낼 수 없다
+  const up = net.connect({ host: "127.0.0.1", port: gatePort, localAddress: `127.${from.split(".").slice(1).join(".")}`, noDelay: true });
+  let h = `GET /extension HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`;
+  for (const [k, v] of Object.entries(req.headers)) if (/^(origin|connection|upgrade|user-agent|sec-websocket-[a-z]+)$/.test(k)) h += `${k}: ${v}\r\n`;
+  up.write(h + "\r\n"); if (head.length) up.write(head); join2(sock, up);
+}
+
+// ---- VM 안 ----
+/** 서버 PC 로 연결을 미리 열어 두고, 확장이 들어오면 VM 의 릴레이에 잇는다 */
+export function relayTunnel({ base, port, idle = 2, retryMs = 2000, hostHeader = new URL(base).host }) {
+  const u = new URL(base), id = randomUUID(), all = new Set(); let stopped = false;
+  const later = () => { if (!stopped) setTimeout(open, retryMs).unref?.(); };
+  function open() {
+    if (stopped) return;
+    // agent 를 쓰면 1초마다 생존 확인(TCP keepalive)을 보내는데, 화면의 네트워크는 거기에 답하지 않아 11초 뒤 끊긴다
+    const req = http.request({ agent: false, host: u.hostname, port: u.port, path: "/relay", headers: { host: hostHeader, connection: "Upgrade", upgrade: "relay", "x-vm": id } });
+    req.on("error", later); req.on("response", (r) => { r.resume(); later(); });
+    req.on("upgrade", (_, sock, head) => {
+      let used = false; all.add(sock); sock.setNoDelay(true); sock.setKeepAlive(false); sock.on("error", () => sock.destroy());
+      sock.on("close", () => { all.delete(sock); if (!used) later(); });
+      const begin = (d) => { used = true; open(); const to = net.connect({ host: "127.0.0.1", port, noDelay: true }); to.write(d); join2(sock, to); };
+      if (head.length) begin(head); else sock.once("data", begin);
+    });
+    req.end();
+  }
+  for (let i = 0; i < idle; i++) open();
+  return { stop() { stopped = true; for (const s of all) s.destroy(); } };
+}
+
+/** `browse pair` 의 출력에서 한 번 쓰는 연결 코드를 찾는다 */
+export const codeIn = (text) => /Pairing code:?\s+([A-Z0-9]{3,8}(?:-[A-Z0-9]{3,8})*)/.exec(text)?.[1] ?? null;
+const FILES = ["browsers.json", "browser-tokens.json"], MAX = 64 << 10;
+
+/** VM 안의 릴레이. VM 은 새로 열 때마다 처음으로 돌아가므로 짝지은 기록은 그 기기의 브라우저가 맡아 두었다가 돌려준다 */
+export function makeGuestRelay({ browse, dir, status, run = (args) => new Promise((ok) => execFile(browse, args, { timeout: 30000 }, (e) => ok(!e))), pair = () => spawn(browse, ["pair", "--wait-seconds", "605"], { stdio: ["ignore", "pipe", "pipe"] }), codeMs = 30000 }) {
+  let waiting = null, error = null;
+  const seen = async () => (await status())?.extension?.browsers ?? [];
+  const api = {
+    async state() { const all = await seen(), b = all.find((x) => x.connected) ?? all[0]; return { paired: !!b, connected: !!b?.connected, name: b?.name ?? null, waiting: !!waiting, error }; },
+    /** 맡아 둔 기록을 넣고 릴레이를 켠다. 기록이 없거나 이상하면 빈 채로 켠다 */
+    async restore(saved) {
+      const good = saved && typeof saved === "object" && FILES.every((f) => saved[f] && typeof saved[f] === "object" && !Array.isArray(saved[f]) && JSON.stringify(saved[f]).length < MAX);
+      if (good) { await mkdir(dir, { recursive: true, mode: 0o700 }); for (const f of FILES) await writeFile(join(dir, f), JSON.stringify(saved[f]), { mode: 0o600 }); }
+      return { started: await run(["restart"]), restored: !!good };
+    },
+    async save() { const out = {}; for (const f of FILES) { try { out[f] = JSON.parse(await readFile(join(dir, f), "utf8")); } catch { return { saved: null }; } } return { saved: out }; },
+    async start() {
+      if (!waiting) {
+        error = null; let text = "", got; const code = new Promise((r) => { got = r; }), mine = waiting = { code }, timer = setTimeout(() => got(null), codeMs), p = pair();
+        const read = (d) => { text += d; const c = codeIn(text); if (c) { clearTimeout(timer); got(c); } }; p.stdout.on("data", read); p.stderr?.on("data", read);
+        const end = (n) => { clearTimeout(timer); got(null); if (n !== 0) error = "연결 코드의 시간이 지났습니다. 다시 눌러 주세요."; if (waiting === mine) waiting = null; };
+        p.once("error", () => end(-1)); p.once("close", end);
+      }
+      const c = await waiting.code; return c ? { code: c } : { error: "연결 코드를 만들지 못했습니다. 다시 눌러 주세요." };
+    },
+  };
+  return api;
+}

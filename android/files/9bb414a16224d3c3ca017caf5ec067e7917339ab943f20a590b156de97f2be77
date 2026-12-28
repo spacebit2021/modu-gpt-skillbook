@@ -1,0 +1,54 @@
+// VM 안에서 도는 중계. 스냅샷에 켜진 채 들어 있는 모두의 GPT 서버를 다시 켜지 않고 쓴다.
+//   브리지 → VM 의 4096(이 중계) → 127.0.0.1:4097(opencode-native)
+// VM 의 4096 에는 그 VM 을 켠 탭의 가상 네트워크로만 닿는다. 그래서 비밀번호를 묻지 않고, 이 PC 의 비밀번호를 VM 에 넣지 않는다.
+// 4097 은 VM 이 스스로 만든 비밀번호(DIR/inner)를 쓴다. GET /modu/ready 는 준비 스크립트(vm-opencode.mjs)를 돌려야 하는지 알려 준다.
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import { pathToFileURL } from "node:url";
+
+const basic = (pw) => "Basic " + Buffer.from("opencode:" + pw).toString("base64");
+const HOP = ["connection", "keep-alive", "proxy-connection", "upgrade"];
+const without = (headers) => Object.fromEntries(Object.entries(headers).filter(([k]) => !HOP.includes(k)));
+
+export function relay(dir, port = 4097, { tries = 20, pause = 1000 } = {}) {
+  const read = (name) => { try { return readFileSync(`${dir}/${name}`, "utf8").trim(); } catch { return ""; } };
+  const ask = async (path, method = "GET") => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { authorization: basic(read("inner")) }, signal: AbortSignal.timeout(60000) }), t = await r.text(); if (!r.ok) throw new Error(`HTTP ${r.status}`); return t; };
+  // stamp: 마지막으로 끝까지 돌린 준비 스크립트의 지문. 브리지가 지금 만들 스크립트와 같으면 다시 돌리지 않는다
+  // 서버 준비와 브라우저 도구 잇기는 동시에 시작한다. 화면은 둘 다 됐을 때(tool 이 wait 가 아닐 때) 질문을 보낸다
+  async function ready() { join(); const stamp = read("stamp"); await ask("/api/session/active"); return { stamp, tool }; }
+  // tool: none(쓰지 않는 VM), wait(잇는 중), ok, failed(다음에 물으면 다시 잇는다)
+  let tool = "wait", joining = null;
+  const state = async () => { const t = await ask("/api/mcp"); return /"name":"browse","status":\{"status":"connected"/.test(t) ? "ok" : /"name":"browse"/.test(t) ? "lost" : "empty"; };
+  function join() {
+    if (!read("tool")) return void (tool = "none");
+    return joining ??= (async () => {
+      let s = await state(); if (s === "ok") return "ok";
+      if (tool !== "failed") tool = "wait";   // 실패한 뒤에는 뒤에서 다시 해 보되, 질문을 붙잡지 않는다
+      for (let i = 0; s === "empty" && i < tries; i++) { await new Promise((r) => setTimeout(r, pause)); s = await state(); }   // 서버가 설정을 읽는 중이면 스스로 잇는다
+      if (s !== "ok") { await ask("/api/experimental/mcp/browse/connect", "POST"); s = await state(); }   // 끊긴 것은 저절로 돌아오지 않는다
+      return s === "ok" ? "ok" : "failed";
+    })().catch(() => "failed").then((s) => { tool = s; joining = null; });
+  }
+  const server = http.createServer((req, res) => {
+    const end = (code, message) => { if (res.headersSent) return res.destroy(); res.writeHead(code, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(typeof message === "string" ? { error: { message } } : message)); };
+    if (req.url === "/modu/ready") return void ready().then((o) => end(200, o), (e) => end(502, `VM 의 모두의 GPT 에 닿지 못했습니다: ${e.message}`));
+    const up = http.request({ host: "127.0.0.1", port, method: req.method, path: req.url, agent: false, headers: { ...without(req.headers), host: `127.0.0.1:${port}`, authorization: basic(read("inner")) } }, (r) => {
+      // 안쪽 비밀번호가 틀린 것은 부른 쪽의 잘못이 아니다
+      if (r.statusCode === 401) { r.resume(); return end(502, "VM 의 모두의 GPT 가 중계의 비밀번호를 받지 않습니다"); }
+      res.writeHead(r.statusCode, without(r.headers)); r.on("error", () => res.destroy()); r.pipe(res);
+    });
+    up.on("error", (e) => end(502, `VM 의 모두의 GPT 에 닿지 못했습니다: ${e.message}`));
+    res.on("close", () => up.destroy());   // 부른 쪽이 끊으면 안쪽도 끊는다
+    req.pipe(up);
+  });
+  return Object.assign(server, { join });
+}
+/** 스냅샷에서 복원되면 시계가 건너뛴다. VM 은 먼저 통신할 때까지 들어오는 요청을 받지 못하므로, 그때 관문에 말을 건다 */
+export function wakeOnRestore(knock, { every = 1000, jump = 5000, now = Date.now } = {}) {
+  let last = now();
+  return setInterval(async () => { const t = now(), slept = Math.abs(t - last) > jump; last = t; if (slept) for (let i = 0; i < 10 && !await knock().catch(() => false); i++); }, every);
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const r = relay(process.argv[2]).listen(4096, "0.0.0.0"); r.join();
+  wakeOnRestore(async () => { r.join(); await fetch("http://192.0.2.1:8791/router/health", { signal: AbortSignal.timeout(2000) }); return true; });
+}

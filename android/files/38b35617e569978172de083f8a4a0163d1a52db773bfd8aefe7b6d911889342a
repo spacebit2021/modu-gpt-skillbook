@@ -1,0 +1,19 @@
+// 일반 질문의 답을 끝까지 받아 둔다. 화면이 닫히거나 휴대폰이 연결을 끊어도 계속하고, "멈추기"(stop)만 끊는다.
+// 돌아온 화면은 view 로 이어 본다. 한 화면(client)에 하나만 두고, 끝난 답은 30분 뒤 지운다
+import { EventEmitter } from "node:events";
+export function makeHolds({ now = Date.now, keep = 30 * 60000 } = {}) {
+  const all = new Map(), end = (h) => { if (!h.ended) { h.ended = true; h.onEnd(); } };
+  const stop = (id) => { const h = all.get(id); if (!h) return false; all.delete(id); if (h.body) return false; h.run.destroyed = true; h.run.emit("close"); end(h); return true; };
+  return {
+    /** run: 응답(res) 대신 넘기는 것. destroyed 와 "close" 는 멈추기를 눌렀을 때만 켜진다 */
+    start(id, message, onEnd = () => {}) {
+      for (const [k, h] of all) if (h.body && now() - h.at > keep) all.delete(k);
+      stop(id); const h = { id, message, body: null, at: now(), onEnd, run: Object.assign(new EventEmitter(), { destroyed: false }) }; all.set(id, h); return h;
+    },
+    done(h, body) { if (h.run.destroyed) return; h.body = body; h.at = now(); end(h); },
+    stop, active: (id) => !!all.get(id) && !all.get(id).body,
+    view: (id) => { const h = all.get(id); return h ? { message: h.message, body: h.body } : null; },
+    /** 화면이 답을 받았다 */
+    drop(id, h = all.get(id)) { if (h?.body && all.get(id) === h) all.delete(id); },
+  };
+}

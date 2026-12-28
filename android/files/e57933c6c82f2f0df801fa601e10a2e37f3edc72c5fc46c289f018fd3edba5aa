@@ -1,0 +1,52 @@
+// 여권 사진을 ESTA 탭에 올리는 동안만 이 PC 의 임시 폴더에 둔다. 모델에는 사진이 아니라 파일 위치만 알려 준다.
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PREFIX = "modu-passport-", MAX = 8 * 1024 * 1024, KEEP_MS = 15 * 60000;
+/** 확장자나 브라우저가 알려 준 형식이 아니라 파일 앞부분으로 판단한다. */
+export function imageType(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+  return null;
+}
+export function makePassportStore(root = tmpdir()) {
+  const all = new Map();   // id → { client, dir, path, timer }
+  const drop = async (id) => {
+    const x = all.get(id);
+    if (!x) return;
+    all.delete(id); clearTimeout(x.timer);
+    await rm(x.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  };
+  return {
+    drop,
+    path: (id, client) => { const x = all.get(id); return x && x.client === client ? x.path : null; },
+    kind: (id) => all.get(id)?.kind ?? null,
+    async add(client, base64, kind = "passport") {
+      if (!["passport", "selfie"].includes(kind)) throw new Error("모르는 사진 종류");
+      if (typeof base64 !== "string" || !client) throw new Error("사진이 없습니다");
+      if (base64.length > MAX * 1.4) throw new Error("사진이 너무 큽니다. 8MB 이하로 올려 주세요");
+      const buf = Buffer.from(base64, "base64"), type = imageType(buf);
+      if (!type) throw new Error("JPG 나 PNG 사진만 올릴 수 있습니다");
+      if (buf.length > MAX) throw new Error("사진이 너무 큽니다. 8MB 이하로 올려 주세요");
+      for (const [id, x] of all) if (x.client === client) await drop(id);
+      const dir = await mkdtemp(join(root, PREFIX)), path = join(dir, `${kind}.${type}`), id = randomUUID();
+      await writeFile(path, buf, { mode: 0o600 });
+      const timer = setTimeout(() => drop(id).catch(() => {}), KEEP_MS); timer.unref();
+      all.set(id, { client, dir, path, timer, kind });
+      return id;
+    },
+    /** 브리지가 갑자기 꺼져 남은 사진을 켤 때 지운다. */
+    async sweep() { for (const n of await readdir(root)) if (n.startsWith(PREFIX)) await rm(join(root, n), { recursive: true, force: true }); },
+  };
+}
+
+/** 여권 올리기 버튼을 보일 때인가: 지금 화면이 여권을 받는 화면이고 아직 안 올렸거나, opencode 가 다시 부탁했을 때 */
+export function wantsPassport({ outputs = [], todo = [], done = false }) {
+  if (todo.some((t) => /여권 ?(사진)? ?올리기/.test(t))) return true;
+  const screen = outputs.findLast((t) => /\[ref=\w+/.test(t)) ?? "";
+  return !done && /upload your passport/i.test(screen);
+}
+/** 셀카를 받는 창이 떠 있고 아직 안 올렸을 때 */
+export const wantsSelfie = ({ dialog = null, todo = [], done = false }) => (!done && /selfie/i.test(dialog?.title ?? "")) || todo.some((t) => /셀카 ?(사진)? ?올리기/.test(t));

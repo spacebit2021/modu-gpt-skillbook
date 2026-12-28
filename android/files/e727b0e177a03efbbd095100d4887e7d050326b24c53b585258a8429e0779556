@@ -1,0 +1,192 @@
+// 신청서의 칸을 브리지가 직접 읽어 빈 필수 칸을 묻고, 채우는 코드 한 개를 만들어 LG 에게 준다.
+// 칸에 든 값은 읽지 않는다. 채웠는지(empty)와 이름, 고를 수 있는 항목만 본다.
+import { act, pause } from "./coderun.mjs";
+import { callBrowse } from "./peek.mjs";
+import { helpOf, splitLabel, whoOf } from "./help.mjs";
+const PAGE = `(() => {
+  const vis = (e) => e.offsetWidth > 0 || [...(e.labels ?? [])].some((l) => l.offsetWidth > 0), clean = (t) => (t ?? '').replace(/\\s+/g, ' ').replace(/[\\s*:：]+$/, '').trim();
+  const words = (p, skip) => { const e = [...p.querySelectorAll('label,legend,h2,h3,h4,p,span')].map((x) => clean(x.innerText)).find((t) => t && !skip.includes(t.toLowerCase())); return e ?? ''; };
+  const above = (e, all, skip) => { for (let p = e.parentElement, n = 0; p && n < 9; p = p.parentElement, n++) if (all.every((x) => p.contains(x))) { const t = words(p, skip); if (t) return t; } return ''; };
+  const heads = [...document.querySelectorAll('h2,h3,legend')].filter((x) => x.offsetWidth && !x.closest('.modal')), inOf = (e) => clean(heads.filter((x) => x.compareDocumentPosition(e) & 4).at(-1)?.innerText);
+  const done = new Set(), out = [], els = [...document.querySelectorAll('input:not([type=hidden]):not([type=password]):not([autocomplete^=cc-]):not([type=file]):not([type=button]):not([type=submit]),select,textarea')].filter((e) => vis(e) && !e.closest('.modal'));
+  const opts = (e) => [...e.options].map((o) => clean(o.text)).filter(Boolean);
+  for (const e of els) {
+    if (done.has(e)) continue;
+    const d = /^(day|month|year)_(.+)$/.exec(e.id);
+    if (d && e.tagName === 'SELECT') {
+      const parts = ['day', 'month', 'year'].map((k) => document.getElementById(k + '_' + d[2]));
+      if (parts.every(Boolean)) { parts.forEach((x) => done.add(x)); out.push({ kind: 'date', section: inOf(e), id: d[2], label: above(e, parts, ['day', 'month', 'year']) || d[2], empty: parts.some((x) => !x.value), required: true, disabled: e.disabled, options: Object.fromEntries(parts.map((x, i) => [['day', 'month', 'year'][i], opts(x)])) }); continue; }
+    }
+    if (e.type === 'radio') {
+      const g = els.filter((x) => x.type === 'radio' && x.name === e.name); g.forEach((x) => done.add(x));
+      const names = g.map((x) => clean(x.labels?.[0]?.innerText) || x.value);
+      out.push({ kind: 'radio', section: inOf(e), id: e.name, label: above(e, g, names.map((n) => n.toLowerCase())), empty: !g.some((x) => x.checked), must: g.some((x) => x.required || x.getAttribute('aria-required') === 'true'), required: true, disabled: e.disabled, options: names, at: g.map((x) => els.filter((y) => y.type === 'radio').indexOf(x)) }); continue;
+    }
+    done.add(e);
+    const label = clean(e.labels?.[0]?.innerText) || clean(e.getAttribute('aria-label')) || e.name || e.id, required = e.required || e.getAttribute('aria-required') === 'true';
+    if (e.type === 'checkbox') { const oath = label.startsWith('I, the applicant, hereby certify'); out.push({ kind: 'checkbox', section: inOf(e), id: e.id, label, empty: !e.checked, required: required || oath, disabled: e.disabled, ...(oath && { body: (e.closest('div')?.parentElement?.innerText ?? '').split('THIRD PARTIES')[0].trim() }) }); }
+    else out.push({ kind: e.tagName === 'SELECT' ? 'select' : 'text', section: inOf(e), id: e.id, label, empty: !e.value, required, disabled: e.disabled, ...(e.tagName === 'SELECT' ? { options: opts(e) } : { ...(e.maxLength > 0 && { max: e.maxLength }), ...(e.pattern && e.pattern.length < 200 && { pattern: e.pattern }), ...(e.value && !e.disabled && e.validity?.patternMismatch && { bad: true }) }) });
+  }
+  // 칸에 id 가 없는 사이트는 name 으로 찾는다
+  for (const x of out) if (!x.id || ['text', 'select'].includes(x.kind) && !document.getElementById(x.id)) { const e = els.find((y) => (clean(y.labels?.[0]?.innerText) || clean(y.getAttribute('aria-label')) || y.name) === x.label && y.name); if (e) { const css = e.tagName.toLowerCase() + '[name=' + JSON.stringify(e.name) + ']'; if (document.querySelectorAll(css).length === 1) x.css = css; } }
+  const secret = [...document.querySelectorAll('input[type=password],input[autocomplete^=cc-]')].filter((e) => e.offsetWidth && !e.closest('.modal'));
+  // 사이트가 빨간 글씨로 거절한 칸: 글에 이름이 나오는 칸을 먼저 찾고, 없으면 그 글과 가장 가까운 칸이다
+  const shown = [...document.querySelectorAll('[class*=error],[class*=invalid],[role=alert]')].filter((e) => e.offsetWidth && !e.closest('.modal') && !e.querySelector('input,select,textarea') && !/^(INPUT|SELECT|TEXTAREA|FORM)$/.test(e.tagName)).map((e) => ({ e, t: clean(e.innerText) })).filter((x) => x.t && x.t.length < 200);
+  for (const { e, t } of shown) {
+    const low = t.toLowerCase(), has = out.filter((x) => x.label.length > 3 && low.includes(x.label.toLowerCase())).sort((a, b) => low.indexOf(a.label.toLowerCase()) - low.indexOf(b.label.toLowerCase()));
+    let hit = has[0]; for (let p = e.parentElement, n = 0; !hit && p && n < 5; p = p.parentElement, n++) hit = out.find((x) => [x.id, 'year_' + x.id].some((i) => { const y = i && document.getElementById(i); return y && p.contains(y); }));
+    if (hit && !hit.disabled && !hit.empty && hit.kind !== 'checkbox') hit.err ??= t;
+  }
+  return JSON.stringify({ secret: secret.some((e) => /^cc-/.test(e.autocomplete)) ? 'pay' : secret.length ? 'login' : null, heading: clean(document.querySelector('h1')?.innerText), path: location.pathname, items: out, errors: [...new Set([...shown.map((x) => x.t), ...document.body.innerText.split('\\n').map(clean)].filter((t) => shown.some((x) => x.t === t) || t.length < 120 && /\\b(is invalid|is required|not valid|must be)\\b/i.test(t)))].slice(0, 3) });
+})()`;
+const parse = (c) => { let t = (c ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n"); for (let i = 0; i < 2 && typeof t === "string"; i++) t = JSON.parse(t); return t; };
+/** 한 화면에 이름이 같은 칸이 여럿이면 구역 이름과 번호를 붙여 구별한다. 안 그러면 부모 두 사람의 칸에 같은 답이 들어간다 */
+export function tellApart(form) {
+  const n = new Map(), count = (l) => form.items.filter((x) => x.label === l).length, items = form.items.map((f) => {
+    if (count(f.label) < 2 && !whoOf(f.section ?? "")) return f;   // 다른 사람의 칸은 하나뿐이어도 구역 이름을 붙인다
+    n.set(f.label, (n.get(f.label) ?? 0) + 1);
+    return { ...f, label: `${f.section || "Item"} ${n.get(f.label)} ${f.label}` };
+  });
+  return { ...form, items };
+}
+/** 주소가 맞다는 확인란이 떠 있으면 그 구역의 빨간 글씨(Invalid Address)는 확인란으로 답한다. 주소 칸을 또 묻지 않는다. 확인란에서 '고치겠다' 를 고르면 그때 다시 묻는다 */
+export function calmAddress(form) {
+  const box = form.items.find(isAddressCheck); if (!box) return form;
+  return { ...form, items: form.items.map((f) => f.err && f.section === box.section && /address/i.test(f.err === true ? "address" : f.err) ? (({ err, ...rest }) => rest)(f) : f) };
+}
+export const readForm = async (tab) => tellApart(calmAddress(parse((await callBrowse([["eval", { tab, expression: PAGE }]]))[0])));
+
+const KO = [[/^family name/i, "성"], [/^first \(given\)/i, "이름"], [/^passport number/i, "여권 번호"], [/^issuing country/i, "여권 발급 국가"], [/^issuance date/i, "여권 발급일"], [/^expiration date/i, "여권 만료일"],
+  [/^country of citizenship/i, "국적"], [/^national identification/i, "국가 신분 번호"], [/^personal identification/i, "개인 식별 번호"], [/^sex$/i, "성별"], [/^date of birth/i, "생년월일"], [/^city of birth/i, "출생 도시"], [/^country of birth/i, "출생 국가"],
+  [/^are you now, a citizen/i, "현재 다른 나라 국적이 있는지"], [/^have you ever been a citizen/i, "과거에 다른 나라 국적이 있었는지"], [/^e-?mail address/i, "이메일"],
+  [/^parents 1 family name/i, "부모 1의 성"], [/^parents 1 first/i, "부모 1의 이름"], [/^parents 2 family name/i, "부모 2의 성"], [/^parents 2 first/i, "부모 2의 이름"],
+  [/^are you a member of the cbp global entry/i, "Global Entry, NEXUS, SENTRI 회원인지"], [/^are you known by any other names/i, "다른 이름이나 별명이 있는지"], [/^have you ever been issued a passport or national identity card/i, "다른 나라에서 여행용 여권이나 신분증을 받은 적이 있는지"],
+  [/^check this box to certify that this address/i, "주소가 맞다는 확인"], [/^i, the applicant, hereby certify/i, "권리 포기와 진실 서약"], [/^address line 1$/i, "주소"], [/^city$/i, "도시"], [/^state\/province/i, "시, 도"], [/^country$/i, "국가"], [/^telephone type/i, "전화 종류"], [/^country code/i, "전화 국가 번호"], [/^phone number/i, "전화번호"],
+  [/^do you have a current or previous employer/i, "현재 직장이 있거나 예전에 있었는지"], [/^employer name/i, "직장 이름"], [/^job title/i, "직책"], [/^is your travel to the (us|u\.s\.|united states) occurring in transit/i, "미국을 거쳐 다른 나라로 가는 여행인지"]];
+export const koOf = (label) => { const { section, base } = splitLabel(label), k = KO.find(([r]) => r.test(base))?.[1]; const who = whoOf(section); if (who && k) return `${who[1]} ${k}`; return k ? (/employment/i.test(section) && !/직장|직책/.test(k) ? `직장 ${k}` : k) : null; };
+const isConfirm = (f, all) => /^confirm /i.test(f.label) && all.find((x) => x !== f && x.kind === "text" && x.label.toLowerCase() === f.label.slice(8).toLowerCase());
+/** "이 주소가 맞음을 확인합니다" 확인란. 사용자가 팝업에서 '예' 를 골랐을 때만 LG 가 체크한다. 기본값은 없다. 다른 확인란(약관, 서약)은 사용자가 ESTA 탭에서 직접 한다 */
+export const isAddressCheck = (f) => f.kind === "checkbox" && /check this box to certify that this address is correct/i.test(f.label);
+/** 권리 포기와 진실 서약. 전문을 팝업에 보여 주고, 사용자가 읽고 '예' 를 골랐을 때만 체크한다. 대리 신청자용 확인란은 묻지도 누르지도 않는다 */
+export const isOath = (f) => f.kind === "checkbox" && /^i, the applicant, hereby certify/i.test(f.label);
+export const isPick = (f) => isAddressCheck(f) || isOath(f) || !!f.pick;   // pick: 만든 스킬의 필수 확인란
+export const openItems = (form) => form.items.filter((f) => (f.empty || f.bad || f.err) && f.required && !f.disabled);   // bad: 적힌 값을 사이트가 받지 않는 칸
+/** 기본값: 적지 않고 보내거나 빈칸에서 Tab 을 누르면 넣을 값. ESTA 도움말이 UNKNOWN 이나 0 을 허락한 칸(부모, 비상 연락처, 미국 내 연락처와 체류지)에만 준다. 신청자 본인의 칸에는 주지 않는다 */
+export function unknownFor(f) {
+  if (!/^parents \d /i.test(f.label) && !whoOf(splitLabel(f.label).section)) return null;
+  if (f.kind === "select") {
+    const none = f.options.find((o) => /^(unknown\b|0+$)/i.test(o)); if (none) return none;
+    // 전화 국가 번호: 비상 연락처는 한국, 미국 내 연락처는 미국. 목록에서 하나로 정해질 때만
+    const v = !/country code/i.test(f.label) ? null : /emergency/i.test(f.label) ? "대한민국" : "UNITED STATES (USA)";
+    return v && pick(f.options, v) ? v : null;
+  }
+  if (f.kind !== "text" || /zip|postal/i.test(f.label)) return null;
+  return /phone number/i.test(f.label) ? "0" : "UNKNOWN";
+}
+/** 사용자에게 물을 칸. ko: 영어 이름 → 한국어 이름, before: 이 대화에서 이미 답한 값(이름 → 값) */
+export function askFields(form, { ko = {}, before = {}, own = null } = {}) {   // own: 만든 스킬. ESTA 에만 맞는 설명과 기본값을 쓰지 않는다
+  const open = openItems(form).filter((f) => !isConfirm(f, form.items)), rest = open.filter((f) => f.kind !== "checkbox");
+  return (rest.length ? rest : open.filter(isPick).slice(0, 1)).map((f) => {   // 확인란은 다른 칸을 다 채운 뒤 하나씩 묻는다
+    if (isOath(f)) return { name: `${koOf(f.label)}(${f.label})`, hint: "예 또는 아니오", en: "WAIVER OF RIGHTS / CERTIFICATION", help: helpOf(f.label), body: f.body, options: ["Yes", "No"], quick: ["예, 모두 읽었고 동의합니다 (체크하고 NEXT)", "아니오, 동의하지 않습니다"] };
+    if (f.pick) return { name: `${ko[f.label] || koOf(f.label) || "확인란"}(${f.label})`, hint: "예 또는 아니오", en: f.label, help: "사이트가 체크를 요구하는 확인란입니다. 읽고 직접 골라 주세요. '예' 를 고르면 모두의 쥐피티가 체크합니다.", options: ["Yes", "No"], quick: ["예, 읽었고 체크합니다", "아니오, 멈추겠습니다"] };
+    if (isAddressCheck(f)) return { name: `${koOf(f.label)}(${f.label})`, hint: "예 또는 아니오", en: f.label, help: helpOf(f.label), options: ["Yes", "No"], quick: ["예, 적은 주소가 맞습니다 (체크하고 NEXT)", "아니오, 주소를 고치겠습니다"] };
+    const k = koOf(f.label) ?? ko[f.label], was = before[f.label.toLowerCase()], value = was && f.kind === "text" ? shapeTo(was, f.pattern) ?? was : was, no = f.err ? `사이트가 지금 적힌 값을 받지 않았습니다: "${f.err}" ` : f.bad ? "사이트가 지금 적힌 값을 받지 않았습니다. 줄표(-)나 특수 문자 없이 다시 적어 주세요. " : "";
+    const hint = f.kind === "date" ? "2026-01-31" : f.kind === "radio" ? (f.options.join() === "Yes,No" ? "예 또는 아니오" : f.options.join(" / ")) : f.kind === "select" ? (f.options.length <= 6 ? f.options.join(" / ") : /country/i.test(f.label) ? "대한민국" : `예: ${f.options[0]}`) : /mail/i.test(f.label) ? "name@example.com" : /phone number/i.test(f.label) ? "01012345678" : /number/i.test(f.label) ? "숫자" : /^parents/i.test(f.label) ? "여권식 영문 (모르면 UNKNOWN)" : "영문으로";
+    if (own) {   // 제작 화면의 '항목 | 예시 | 적지 않으면 넣을 값' 을 쓴다
+      const ask = (own.ask ?? []).map((l) => l.split("|").map((x) => x.trim())).find(([n]) => n && [f.label, k].some((x) => x && (flat(x).includes(flat(n)) || flat(n).includes(flat(x)))));
+      return { name: k && k !== f.label ? `${k}(${f.label})` : f.label, hint: ask?.[1] || (f.kind === "text" ? "" : hint), en: f.label, raw: !own.auto?.english, help: no + (k ?? ""), ...(ask?.[2] && { tab: ask[2] }), ...(f.kind !== "date" && f.options?.length <= 6 && { options: f.options }), ...(value && { value }) };
+    }
+    return { name: k ? `${k}(${f.label})` : f.label, hint, en: f.label, help: no + (helpOf(f.label) ?? k ?? ""), ...(unknownFor(f) && { tab: unknownFor(f) }), ...(f.kind !== "date" && f.options?.length <= 6 && { options: f.options }), ...(value && { value }) };
+  });
+}
+/** "이름(English label): 값" 줄들을 { 영어 이름(소문자): 값 } 으로 */
+export function answersIn(text) {
+  const out = {};
+  for (const l of String(text).split("\n").slice(1)) {
+    const i = l.lastIndexOf(": "); if (i < 0) continue;   // 질문 안에도 ": " 가 있다(자격 질문 1번)
+    const name = l.slice(0, i).trim(), value = l.slice(i + 2).trim(), a = name.indexOf("("), label = /[가-힣]/.test(name) && a >= 0 && name.endsWith(")") ? name.slice(a + 1, -1) : name;
+    if (value) out[label.trim().toLowerCase()] = value;
+  }
+  return out;
+}
+const MONTH = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+function dateOf(v) {
+  const m = /^\D*(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*$/.exec(v) ?? /^\s*(\d{4})(\d{2})(\d{2})\s*$/.exec(v); if (!m) return null;
+  const [y, mo, d] = m.slice(1).map(Number), t = new Date(Date.UTC(y, mo - 1, d));
+  return t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? { year: String(y), month: MONTH[mo - 1], day: String(d) } : null;
+}
+/** 칸이 받는 글자 모양(pattern)에 맞춘다. 줄표나 빈칸 때문에 안 맞으면 빼고, 그래도 안 맞으면 null(다시 묻는다) */
+export function shapeTo(v, pattern) {
+  if (!pattern) return v;
+  let r; try { r = new RegExp(`^(?:${pattern})$`, "v"); } catch { try { r = new RegExp(`^(?:${pattern})$`, "u"); } catch { return v; } }
+  return [v, v.replace(/[-\s]/g, ""), v.replace(/[^\u{41}-\u{5a}\u{61}-\u{7a}\u{aa}\u{b5}\u{ba}\u{c0}-\u{d6}\u{d8}-\u{f6}\u{f8}-\u{2c1}\u{2c6}-\u{2d1}\u{2e0}-\u{2e4}\u{2ec}\u{2ee}\u{370}-\u{374}\u{376}-\u{377}\u{37a}-\u{37d}\u{37f}\u{386}\u{388}-\u{38a}\u{38c}\u{38e}-\u{3a1}\u{3a3}-\u{3f5}\u{3f7}-\u{481}\u{48a}-\u{52f}\u{531}-\u{556}\u{559}\u{560}-\u{588}\u{5d0}-\u{5ea}\u{5ef}-\u{5f2}\u{620}-\u{64a}\u{66e}-\u{66f}\u{671}-\u{6d3}\u{6d5}\u{6e5}-\u{6e6}\u{6ee}-\u{6ef}\u{6fa}-\u{6fc}\u{6ff}\u{710}\u{712}-\u{72f}\u{74d}-\u{7a5}\u{7b1}\u{7ca}-\u{7ea}\u{7f4}-\u{7f5}\u{7fa}\u{800}-\u{815}\u{81a}\u{824}\u{828}\u{840}-\u{858}\u{860}-\u{86a}\u{870}-\u{887}\u{889}-\u{88e}\u{8a0}-\u{8c9}\u{904}-\u{939}\u{93d}\u{950}\u{958}-\u{961}\u{971}-\u{980}\u{985}-\u{98c}\u{98f}-\u{990}\u{993}-\u{9a8}\u{9aa}-\u{9b0}\u{9b2}\u{9b6}-\u{9b9}\u{9bd}\u{9ce}\u{9dc}-\u{9dd}\u{9df}-\u{9e1}\u{9f0}-\u{9f1}\u{9fc}\u{a05}-\u{a0a}\u{a0f}-\u{a10}\u{a13}-\u{a28}\u{a2a}-\u{a30}\u{a32}-\u{a33}\u{a35}-\u{a36}\u{a38}-\u{a39}\u{a59}-\u{a5c}\u{a5e}\u{a72}-\u{a74}\u{a85}-\u{a8d}\u{a8f}-\u{a91}\u{a93}-\u{aa8}\u{aaa}-\u{ab0}\u{ab2}-\u{ab3}\u{ab5}-\u{ab9}\u{abd}\u{ad0}\u{ae0}-\u{ae1}\u{af9}\u{b05}-\u{b0c}\u{b0f}-\u{b10}\u{b13}-\u{b28}\u{b2a}-\u{b30}\u{b32}-\u{b33}\u{b35}-\u{b39}\u{b3d}\u{b5c}-\u{b5d}\u{b5f}-\u{b61}\u{b71}\u{b83}\u{b85}-\u{b8a}\u{b8e}-\u{b90}\u{b92}-\u{b95}\u{b99}-\u{b9a}\u{b9c}\u{b9e}-\u{b9f}\u{ba3}-\u{ba4}\u{ba8}-\u{baa}\u{bae}-\u{bb9}\u{bd0}\u{c05}-\u{c0c}\u{c0e}-\u{c10}\u{c12}-\u{c28}\u{c2a}-\u{c39}\u{c3d}\u{c58}-\u{c5a}\u{c5d}\u{c60}-\u{c61}\u{c80}\u{c85}-\u{c8c}\u{c8e}-\u{c90}\u{c92}-\u{ca8}\u{caa}-\u{cb3}\u{cb5}-\u{cb9}\u{cbd}\u{cdd}-\u{cde}\u{ce0}-\u{ce1}\u{cf1}-\u{cf2}\u{d04}-\u{d0c}\u{d0e}-\u{d10}\u{d12}-\u{d3a}\u{d3d}\u{d4e}\u{d54}-\u{d56}\u{d5f}-\u{d61}\u{d7a}-\u{d7f}\u{d85}-\u{d96}\u{d9a}-\u{db1}\u{db3}-\u{dbb}\u{dbd}\u{dc0}-\u{dc6}\u{e01}-\u{e30}\u{e32}-\u{e33}\u{e40}-\u{e46}\u{e81}-\u{e82}\u{e84}\u{e86}-\u{e8a}\u{e8c}-\u{ea3}\u{ea5}\u{ea7}-\u{eb0}\u{eb2}-\u{eb3}\u{ebd}\u{ec0}-\u{ec4}\u{ec6}\u{edc}-\u{edf}\u{f00}\u{f40}-\u{f47}\u{f49}-\u{f6c}\u{f88}-\u{f8c}\u{1000}-\u{102a}\u{103f}\u{1050}-\u{1055}\u{105a}-\u{105d}\u{1061}\u{1065}-\u{1066}\u{106e}-\u{1070}\u{1075}-\u{1081}\u{108e}\u{10a0}-\u{10c5}\u{10c7}\u{10cd}\u{10d0}-\u{10fa}\u{10fc}-\u{1248}\u{124a}-\u{124d}\u{1250}-\u{1256}\u{1258}\u{125a}-\u{125d}\u{1260}-\u{1288}\u{128a}-\u{128d}\u{1290}-\u{12b0}\u{12b2}-\u{12b5}\u{12b8}-\u{12be}\u{12c0}\u{12c2}-\u{12c5}\u{12c8}-\u{12d6}\u{12d8}-\u{1310}\u{1312}-\u{1315}\u{1318}-\u{135a}\u{1380}-\u{138f}\u{13a0}-\u{13f5}\u{13f8}-\u{13fd}\u{1401}-\u{166c}\u{166f}-\u{167f}\u{1681}-\u{169a}\u{16a0}-\u{16ea}\u{16f1}-\u{16f8}\u{1700}-\u{1711}\u{171f}-\u{1731}\u{1740}-\u{1751}\u{1760}-\u{176c}\u{176e}-\u{1770}\u{1780}-\u{17b3}\u{17d7}\u{17dc}\u{1820}-\u{1878}\u{1880}-\u{1884}\u{1887}-\u{18a8}\u{18aa}\u{18b0}-\u{18f5}\u{1900}-\u{191e}\u{1950}-\u{196d}\u{1970}-\u{1974}\u{1980}-\u{19ab}\u{19b0}-\u{19c9}\u{1a00}-\u{1a16}\u{1a20}-\u{1a54}\u{1aa7}\u{1b05}-\u{1b33}\u{1b45}-\u{1b4c}\u{1b83}-\u{1ba0}\u{1bae}-\u{1baf}\u{1bba}-\u{1be5}\u{1c00}-\u{1c23}\u{1c4d}-\u{1c4f}\u{1c5a}-\u{1c7d}\u{1c80}-\u{1c8a}\u{1c90}-\u{1cba}\u{1cbd}-\u{1cbf}\u{1ce9}-\u{1cec}\u{1cee}-\u{1cf3}\u{1cf5}-\u{1cf6}\u{1cfa}\u{1d00}-\u{1dbf}\u{1e00}-\u{1f15}\u{1f18}-\u{1f1d}\u{1f20}-\u{1f45}\u{1f48}-\u{1f4d}\u{1f50}-\u{1f57}\u{1f59}\u{1f5b}\u{1f5d}\u{1f5f}-\u{1f7d}\u{1f80}-\u{1fb4}\u{1fb6}-\u{1fbc}\u{1fbe}\u{1fc2}-\u{1fc4}\u{1fc6}-\u{1fcc}\u{1fd0}-\u{1fd3}\u{1fd6}-\u{1fdb}\u{1fe0}-\u{1fec}\u{1ff2}-\u{1ff4}\u{1ff6}-\u{1ffc}\u{2071}\u{207f}\u{2090}-\u{209c}\u{2102}\u{2107}\u{210a}-\u{2113}\u{2115}\u{2119}-\u{211d}\u{2124}\u{2126}\u{2128}\u{212a}-\u{212d}\u{212f}-\u{2139}\u{213c}-\u{213f}\u{2145}-\u{2149}\u{214e}\u{2183}-\u{2184}\u{2c00}-\u{2ce4}\u{2ceb}-\u{2cee}\u{2cf2}-\u{2cf3}\u{2d00}-\u{2d25}\u{2d27}\u{2d2d}\u{2d30}-\u{2d67}\u{2d6f}\u{2d80}-\u{2d96}\u{2da0}-\u{2da6}\u{2da8}-\u{2dae}\u{2db0}-\u{2db6}\u{2db8}-\u{2dbe}\u{2dc0}-\u{2dc6}\u{2dc8}-\u{2dce}\u{2dd0}-\u{2dd6}\u{2dd8}-\u{2dde}\u{2e2f}\u{3005}-\u{3006}\u{3031}-\u{3035}\u{303b}-\u{303c}\u{3041}-\u{3096}\u{309d}-\u{309f}\u{30a1}-\u{30fa}\u{30fc}-\u{30ff}\u{3105}-\u{312f}\u{3131}-\u{318e}\u{31a0}-\u{31bf}\u{31f0}-\u{31ff}\u{3400}-\u{4dbf}\u{4e00}-\u{a48c}\u{a4d0}-\u{a4fd}\u{a500}-\u{a60c}\u{a610}-\u{a61f}\u{a62a}-\u{a62b}\u{a640}-\u{a66e}\u{a67f}-\u{a69d}\u{a6a0}-\u{a6e5}\u{a717}-\u{a71f}\u{a722}-\u{a788}\u{a78b}-\u{a7cd}\u{a7d0}-\u{a7d1}\u{a7d3}\u{a7d5}-\u{a7dc}\u{a7f2}-\u{a801}\u{a803}-\u{a805}\u{a807}-\u{a80a}\u{a80c}-\u{a822}\u{a840}-\u{a873}\u{a882}-\u{a8b3}\u{a8f2}-\u{a8f7}\u{a8fb}\u{a8fd}-\u{a8fe}\u{a90a}-\u{a925}\u{a930}-\u{a946}\u{a960}-\u{a97c}\u{a984}-\u{a9b2}\u{a9cf}\u{a9e0}-\u{a9e4}\u{a9e6}-\u{a9ef}\u{a9fa}-\u{a9fe}\u{aa00}-\u{aa28}\u{aa40}-\u{aa42}\u{aa44}-\u{aa4b}\u{aa60}-\u{aa76}\u{aa7a}\u{aa7e}-\u{aaaf}\u{aab1}\u{aab5}-\u{aab6}\u{aab9}-\u{aabd}\u{aac0}\u{aac2}\u{aadb}-\u{aadd}\u{aae0}-\u{aaea}\u{aaf2}-\u{aaf4}\u{ab01}-\u{ab06}\u{ab09}-\u{ab0e}\u{ab11}-\u{ab16}\u{ab20}-\u{ab26}\u{ab28}-\u{ab2e}\u{ab30}-\u{ab5a}\u{ab5c}-\u{ab69}\u{ab70}-\u{abe2}\u{ac00}-\u{d7a3}\u{d7b0}-\u{d7c6}\u{d7cb}-\u{d7fb}\u{f900}-\u{fa6d}\u{fa70}-\u{fad9}\u{fb00}-\u{fb06}\u{fb13}-\u{fb17}\u{fb1d}\u{fb1f}-\u{fb28}\u{fb2a}-\u{fb36}\u{fb38}-\u{fb3c}\u{fb3e}\u{fb40}-\u{fb41}\u{fb43}-\u{fb44}\u{fb46}-\u{fbb1}\u{fbd3}-\u{fd3d}\u{fd50}-\u{fd8f}\u{fd92}-\u{fdc7}\u{fdf0}-\u{fdfb}\u{fe70}-\u{fe74}\u{fe76}-\u{fefc}\u{ff21}-\u{ff3a}\u{ff41}-\u{ff5a}\u{ff66}-\u{ffbe}\u{ffc2}-\u{ffc7}\u{ffca}-\u{ffcf}\u{ffd2}-\u{ffd7}\u{ffda}-\u{ffdc}\u{10000}-\u{1000b}\u{1000d}-\u{10026}\u{10028}-\u{1003a}\u{1003c}-\u{1003d}\u{1003f}-\u{1004d}\u{10050}-\u{1005d}\u{10080}-\u{100fa}\u{10280}-\u{1029c}\u{102a0}-\u{102d0}\u{10300}-\u{1031f}\u{1032d}-\u{10340}\u{10342}-\u{10349}\u{10350}-\u{10375}\u{10380}-\u{1039d}\u{103a0}-\u{103c3}\u{103c8}-\u{103cf}\u{10400}-\u{1049d}\u{104b0}-\u{104d3}\u{104d8}-\u{104fb}\u{10500}-\u{10527}\u{10530}-\u{10563}\u{10570}-\u{1057a}\u{1057c}-\u{1058a}\u{1058c}-\u{10592}\u{10594}-\u{10595}\u{10597}-\u{105a1}\u{105a3}-\u{105b1}\u{105b3}-\u{105b9}\u{105bb}-\u{105bc}\u{105c0}-\u{105f3}\u{10600}-\u{10736}\u{10740}-\u{10755}\u{10760}-\u{10767}\u{10780}-\u{10785}\u{10787}-\u{107b0}\u{107b2}-\u{107ba}\u{10800}-\u{10805}\u{10808}\u{1080a}-\u{10835}\u{10837}-\u{10838}\u{1083c}\u{1083f}-\u{10855}\u{10860}-\u{10876}\u{10880}-\u{1089e}\u{108e0}-\u{108f2}\u{108f4}-\u{108f5}\u{10900}-\u{10915}\u{10920}-\u{10939}\u{10980}-\u{109b7}\u{109be}-\u{109bf}\u{10a00}\u{10a10}-\u{10a13}\u{10a15}-\u{10a17}\u{10a19}-\u{10a35}\u{10a60}-\u{10a7c}\u{10a80}-\u{10a9c}\u{10ac0}-\u{10ac7}\u{10ac9}-\u{10ae4}\u{10b00}-\u{10b35}\u{10b40}-\u{10b55}\u{10b60}-\u{10b72}\u{10b80}-\u{10b91}\u{10c00}-\u{10c48}\u{10c80}-\u{10cb2}\u{10cc0}-\u{10cf2}\u{10d00}-\u{10d23}\u{10d4a}-\u{10d65}\u{10d6f}-\u{10d85}\u{10e80}-\u{10ea9}\u{10eb0}-\u{10eb1}\u{10ec2}-\u{10ec4}\u{10f00}-\u{10f1c}\u{10f27}\u{10f30}-\u{10f45}\u{10f70}-\u{10f81}\u{10fb0}-\u{10fc4}\u{10fe0}-\u{10ff6}\u{11003}-\u{11037}\u{11071}-\u{11072}\u{11075}\u{11083}-\u{110af}\u{110d0}-\u{110e8}\u{11103}-\u{11126}\u{11144}\u{11147}\u{11150}-\u{11172}\u{11176}\u{11183}-\u{111b2}\u{111c1}-\u{111c4}\u{111da}\u{111dc}\u{11200}-\u{11211}\u{11213}-\u{1122b}\u{1123f}-\u{11240}\u{11280}-\u{11286}\u{11288}\u{1128a}-\u{1128d}\u{1128f}-\u{1129d}\u{1129f}-\u{112a8}\u{112b0}-\u{112de}\u{11305}-\u{1130c}\u{1130f}-\u{11310}\u{11313}-\u{11328}\u{1132a}-\u{11330}\u{11332}-\u{11333}\u{11335}-\u{11339}\u{1133d}\u{11350}\u{1135d}-\u{11361}\u{11380}-\u{11389}\u{1138b}\u{1138e}\u{11390}-\u{113b5}\u{113b7}\u{113d1}\u{113d3}\u{11400}-\u{11434}\u{11447}-\u{1144a}\u{1145f}-\u{11461}\u{11480}-\u{114af}\u{114c4}-\u{114c5}\u{114c7}\u{11580}-\u{115ae}\u{115d8}-\u{115db}\u{11600}-\u{1162f}\u{11644}\u{11680}-\u{116aa}\u{116b8}\u{11700}-\u{1171a}\u{11740}-\u{11746}\u{11800}-\u{1182b}\u{118a0}-\u{118df}\u{118ff}-\u{11906}\u{11909}\u{1190c}-\u{11913}\u{11915}-\u{11916}\u{11918}-\u{1192f}\u{1193f}\u{11941}\u{119a0}-\u{119a7}\u{119aa}-\u{119d0}\u{119e1}\u{119e3}\u{11a00}\u{11a0b}-\u{11a32}\u{11a3a}\u{11a50}\u{11a5c}-\u{11a89}\u{11a9d}\u{11ab0}-\u{11af8}\u{11bc0}-\u{11be0}\u{11c00}-\u{11c08}\u{11c0a}-\u{11c2e}\u{11c40}\u{11c72}-\u{11c8f}\u{11d00}-\u{11d06}\u{11d08}-\u{11d09}\u{11d0b}-\u{11d30}\u{11d46}\u{11d60}-\u{11d65}\u{11d67}-\u{11d68}\u{11d6a}-\u{11d89}\u{11d98}\u{11ee0}-\u{11ef2}\u{11f02}\u{11f04}-\u{11f10}\u{11f12}-\u{11f33}\u{11fb0}\u{12000}-\u{12399}\u{12480}-\u{12543}\u{12f90}-\u{12ff0}\u{13000}-\u{1342f}\u{13441}-\u{13446}\u{13460}-\u{143fa}\u{14400}-\u{14646}\u{16100}-\u{1611d}\u{16800}-\u{16a38}\u{16a40}-\u{16a5e}\u{16a70}-\u{16abe}\u{16ad0}-\u{16aed}\u{16b00}-\u{16b2f}\u{16b40}-\u{16b43}\u{16b63}-\u{16b77}\u{16b7d}-\u{16b8f}\u{16d40}-\u{16d6c}\u{16e40}-\u{16e7f}\u{16f00}-\u{16f4a}\u{16f50}\u{16f93}-\u{16f9f}\u{16fe0}-\u{16fe1}\u{16fe3}\u{17000}-\u{187f7}\u{18800}-\u{18cd5}\u{18cff}-\u{18d08}\u{1aff0}-\u{1aff3}\u{1aff5}-\u{1affb}\u{1affd}-\u{1affe}\u{1b000}-\u{1b122}\u{1b132}\u{1b150}-\u{1b152}\u{1b155}\u{1b164}-\u{1b167}\u{1b170}-\u{1b2fb}\u{1bc00}-\u{1bc6a}\u{1bc70}-\u{1bc7c}\u{1bc80}-\u{1bc88}\u{1bc90}-\u{1bc99}\u{1d400}-\u{1d454}\u{1d456}-\u{1d49c}\u{1d49e}-\u{1d49f}\u{1d4a2}\u{1d4a5}-\u{1d4a6}\u{1d4a9}-\u{1d4ac}\u{1d4ae}-\u{1d4b9}\u{1d4bb}\u{1d4bd}-\u{1d4c3}\u{1d4c5}-\u{1d505}\u{1d507}-\u{1d50a}\u{1d50d}-\u{1d514}\u{1d516}-\u{1d51c}\u{1d51e}-\u{1d539}\u{1d53b}-\u{1d53e}\u{1d540}-\u{1d544}\u{1d546}\u{1d54a}-\u{1d550}\u{1d552}-\u{1d6a5}\u{1d6a8}-\u{1d6c0}\u{1d6c2}-\u{1d6da}\u{1d6dc}-\u{1d6fa}\u{1d6fc}-\u{1d714}\u{1d716}-\u{1d734}\u{1d736}-\u{1d74e}\u{1d750}-\u{1d76e}\u{1d770}-\u{1d788}\u{1d78a}-\u{1d7a8}\u{1d7aa}-\u{1d7c2}\u{1d7c4}-\u{1d7cb}\u{1df00}-\u{1df1e}\u{1df25}-\u{1df2a}\u{1e030}-\u{1e06d}\u{1e100}-\u{1e12c}\u{1e137}-\u{1e13d}\u{1e14e}\u{1e290}-\u{1e2ad}\u{1e2c0}-\u{1e2eb}\u{1e4d0}-\u{1e4eb}\u{1e5d0}-\u{1e5ed}\u{1e5f0}\u{1e7e0}-\u{1e7e6}\u{1e7e8}-\u{1e7eb}\u{1e7ed}-\u{1e7ee}\u{1e7f0}-\u{1e7fe}\u{1e800}-\u{1e8c4}\u{1e900}-\u{1e943}\u{1e94b}\u{1ee00}-\u{1ee03}\u{1ee05}-\u{1ee1f}\u{1ee21}-\u{1ee22}\u{1ee24}\u{1ee27}\u{1ee29}-\u{1ee32}\u{1ee34}-\u{1ee37}\u{1ee39}\u{1ee3b}\u{1ee42}\u{1ee47}\u{1ee49}\u{1ee4b}\u{1ee4d}-\u{1ee4f}\u{1ee51}-\u{1ee52}\u{1ee54}\u{1ee57}\u{1ee59}\u{1ee5b}\u{1ee5d}\u{1ee5f}\u{1ee61}-\u{1ee62}\u{1ee64}\u{1ee67}-\u{1ee6a}\u{1ee6c}-\u{1ee72}\u{1ee74}-\u{1ee77}\u{1ee79}-\u{1ee7c}\u{1ee7e}\u{1ee80}-\u{1ee89}\u{1ee8b}-\u{1ee9b}\u{1eea1}-\u{1eea3}\u{1eea5}-\u{1eea9}\u{1eeab}-\u{1eebb}\u{20000}-\u{2a6df}\u{2a700}-\u{2b739}\u{2b740}-\u{2b81d}\u{2b820}-\u{2cea1}\u{2ceb0}-\u{2ebe0}\u{2ebf0}-\u{2ee5d}\u{2f800}-\u{2fa1d}\u{30000}-\u{3134a}\u{31350}-\u{323af}\u{30}-\u{39}\u{b2}-\u{b3}\u{b9}\u{bc}-\u{be}\u{660}-\u{669}\u{6f0}-\u{6f9}\u{7c0}-\u{7c9}\u{966}-\u{96f}\u{9e6}-\u{9ef}\u{9f4}-\u{9f9}\u{a66}-\u{a6f}\u{ae6}-\u{aef}\u{b66}-\u{b6f}\u{b72}-\u{b77}\u{be6}-\u{bf2}\u{c66}-\u{c6f}\u{c78}-\u{c7e}\u{ce6}-\u{cef}\u{d58}-\u{d5e}\u{d66}-\u{d78}\u{de6}-\u{def}\u{e50}-\u{e59}\u{ed0}-\u{ed9}\u{f20}-\u{f33}\u{1040}-\u{1049}\u{1090}-\u{1099}\u{1369}-\u{137c}\u{16ee}-\u{16f0}\u{17e0}-\u{17e9}\u{17f0}-\u{17f9}\u{1810}-\u{1819}\u{1946}-\u{194f}\u{19d0}-\u{19da}\u{1a80}-\u{1a89}\u{1a90}-\u{1a99}\u{1b50}-\u{1b59}\u{1bb0}-\u{1bb9}\u{1c40}-\u{1c49}\u{1c50}-\u{1c59}\u{2070}\u{2074}-\u{2079}\u{2080}-\u{2089}\u{2150}-\u{2182}\u{2185}-\u{2189}\u{2460}-\u{249b}\u{24ea}-\u{24ff}\u{2776}-\u{2793}\u{2cfd}\u{3007}\u{3021}-\u{3029}\u{3038}-\u{303a}\u{3192}-\u{3195}\u{3220}-\u{3229}\u{3248}-\u{324f}\u{3251}-\u{325f}\u{3280}-\u{3289}\u{32b1}-\u{32bf}\u{a620}-\u{a629}\u{a6e6}-\u{a6ef}\u{a830}-\u{a835}\u{a8d0}-\u{a8d9}\u{a900}-\u{a909}\u{a9d0}-\u{a9d9}\u{a9f0}-\u{a9f9}\u{aa50}-\u{aa59}\u{abf0}-\u{abf9}\u{ff10}-\u{ff19}\u{10107}-\u{10133}\u{10140}-\u{10178}\u{1018a}-\u{1018b}\u{102e1}-\u{102fb}\u{10320}-\u{10323}\u{10341}\u{1034a}\u{103d1}-\u{103d5}\u{104a0}-\u{104a9}\u{10858}-\u{1085f}\u{10879}-\u{1087f}\u{108a7}-\u{108af}\u{108fb}-\u{108ff}\u{10916}-\u{1091b}\u{109bc}-\u{109bd}\u{109c0}-\u{109cf}\u{109d2}-\u{109ff}\u{10a40}-\u{10a48}\u{10a7d}-\u{10a7e}\u{10a9d}-\u{10a9f}\u{10aeb}-\u{10aef}\u{10b58}-\u{10b5f}\u{10b78}-\u{10b7f}\u{10ba9}-\u{10baf}\u{10cfa}-\u{10cff}\u{10d30}-\u{10d39}\u{10d40}-\u{10d49}\u{10e60}-\u{10e7e}\u{10f1d}-\u{10f26}\u{10f51}-\u{10f54}\u{10fc5}-\u{10fcb}\u{11052}-\u{1106f}\u{110f0}-\u{110f9}\u{11136}-\u{1113f}\u{111d0}-\u{111d9}\u{111e1}-\u{111f4}\u{112f0}-\u{112f9}\u{11450}-\u{11459}\u{114d0}-\u{114d9}\u{11650}-\u{11659}\u{116c0}-\u{116c9}\u{116d0}-\u{116e3}\u{11730}-\u{1173b}\u{118e0}-\u{118f2}\u{11950}-\u{11959}\u{11bf0}-\u{11bf9}\u{11c50}-\u{11c6c}\u{11d50}-\u{11d59}\u{11da0}-\u{11da9}\u{11f50}-\u{11f59}\u{11fc0}-\u{11fd4}\u{12400}-\u{1246e}\u{16130}-\u{16139}\u{16a60}-\u{16a69}\u{16ac0}-\u{16ac9}\u{16b50}-\u{16b59}\u{16b5b}-\u{16b61}\u{16d70}-\u{16d79}\u{16e80}-\u{16e96}\u{1ccf0}-\u{1ccf9}\u{1d2c0}-\u{1d2d3}\u{1d2e0}-\u{1d2f3}\u{1d360}-\u{1d378}\u{1d7ce}-\u{1d7ff}\u{1e140}-\u{1e149}\u{1e2f0}-\u{1e2f9}\u{1e4f0}-\u{1e4f9}\u{1e5f1}-\u{1e5fa}\u{1e8c7}-\u{1e8cf}\u{1e950}-\u{1e959}\u{1ec71}-\u{1ecab}\u{1ecad}-\u{1ecaf}\u{1ecb1}-\u{1ecb4}\u{1ed01}-\u{1ed2d}\u{1ed2f}-\u{1ed3d}\u{1f100}-\u{1f10c}\u{1fbf0}-\u{1fbf9}]/gu, "")].find((x) => x && r.test(x)) ?? null;
+}
+const flat = (s) => String(s).toLowerCase().replace(/\s+/g, " ").trim();
+// 전화 국가 번호 목록 "SOUTH KOREA (KOR) (+82)": "+82", "0082" 나 전화번호 전체(+8210...)를 적어도 앞의 국가 번호로 고른다. 여러 나라가 같이 쓰는 번호(+1 등)는 짐작하지 않는다
+function dial(options, v) {
+  const codes = options.map((o) => /\(\+([\d\s-]+)\)\s*$/.exec(o)?.[1].replace(/\D/g, "")), t = String(v).trim(), d = t.replace(/\D/g, "").replace(/^00/, "");
+  if (!codes.some(Boolean) || !d || !/^[+\d\s().-]+$/.test(t)) return null;
+  const fit = codes.filter((c) => c && (d === c || (/^(\+|00)/.test(t) && d.startsWith(c)))).sort((a, b) => b.length - a.length)[0], hits = options.filter((_, i) => fit && codes[i] === fit);
+  return hits.length === 1 ? hits[0] : null;
+}
+function pick(options, v) {
+  const byCode = dial(options, v); if (byCode) return byCode;
+  const w = /^(대한민국|한국|남한|korea|south korea|republic of korea)$/i.test(v.trim()) ? "south korea" : /^(남|남자|남성)$/.test(v.trim()) ? "male" : /^(여|여자|여성)$/.test(v.trim()) ? "female" : /^(휴대폰|휴대전화|핸드폰|모바일)$/.test(v.trim()) ? "mobile" : /^(집|자택)$/.test(v.trim()) ? "home" : /^(직장|회사)$/.test(v.trim()) ? "work" : flat(v);
+  const same = options.filter((o) => flat(o) === w); if (same.length === 1) return same[0];
+  const has = options.filter((o) => flat(o).startsWith(w)); if (has.length === 1) return has[0];
+  const any = options.filter((o) => w.length > 2 && flat(o).includes(w)); return any.length === 1 ? any[0] : null;
+}
+const yesNo = (options, v) => /^\s*(아니|없|no\b|n$)/i.test(v) ? options.find((o) => /^no$/i.test(o)) : /^\s*(예|네|있|맞|yes\b|y$)/i.test(v) ? options.find((o) => /^yes$/i.test(o)) : pick(options, v);
+/** 칸이 받는 길이에 맞춰 단어 단위로 줄인다 */
+export function fitTo(v, max) { if (!max || v.length <= max) return v; const cut = v.slice(0, max + 1), at = cut.lastIndexOf(" "); return (at > max / 2 ? cut.slice(0, at) : v.slice(0, max)).replace(/[\s,]+$/, ""); }
+/** 답을 칸에 맞춘다. fills: 채울 것, unknown: 알아듣지 못한 칸 이름 */
+export function matchAnswers(form, answers, { english = true } = {}) {   // english: 영문만 받는 신청서
+  const fills = [], unknown = [], redo = [], cut = [];   // redo: 주소를 고치겠다고 답한 구역
+    // cut: 길어서 줄인 칸
+  for (const f of form.items) {
+    if (f.disabled) continue;
+    if (f.kind === "checkbox") {
+      const a = answers[f.label.toLowerCase()], y = a && isPick(f) && f.empty && yesNo(["Yes", "No"], a);
+      if (y === "Yes") fills.push({ ...f, to: "Yes" }); else if (y === "No") redo.push(isOath(f) ? "oath" : f.section);
+      continue;
+    }
+    const twin = isConfirm(f, form.items), v = answers[f.label.toLowerCase()] ?? (twin && answers[twin.label.toLowerCase()]);
+    if (!v) continue;
+    const to = f.kind === "date" ? dateOf(v) : f.kind === "select" ? pick(f.options, v) : f.kind === "radio" ? yesNo(f.options, v) : english && /[가-힣]/.test(v) ? null : shapeTo(/phone number/i.test(f.label) ? v.replace(/\D/g, "") : v, f.pattern);   // 신청서는 영문만 받는다
+    const ok = to && (f.kind !== "date" || ["year", "month", "day"].every((k) => f.options[k].some((o) => o === to[k] || Number(o) === Number(to[k]) || flat(o) === flat(to[k]))));
+    if (!ok) { unknown.push(f.label); continue; }
+    if (f.kind === "date") for (const k of ["year", "month", "day"]) to[k] = f.options[k].find((o) => o === to[k] || Number(o) === Number(to[k]) || flat(o) === flat(to[k]));
+    if (f.kind === "text" && f.max && to.length > f.max && !/number|mail/i.test(f.label)) { const t = fitTo(to, f.max); cut.push({ label: f.label, max: f.max, to: t }); fills.push({ ...f, to: t }); continue; }
+    fills.push({ ...f, to });
+  }
+  return { fills, unknown, redo, cut };
+}
+const q = JSON.stringify, idSel = (id) => /^[A-Za-z_][\w-]*$/.test(id) ? `#${id}` : `[id=${JSON.stringify(id)}]`, sel = (id) => q(idSel(id));   // 띄어쓰기, 쌍점, 숫자로 시작하는 id 는 # 로 찾지 못한다
+/** 아직 체크하지 않은 주소 확인란의 이름과 ref. 하나일 때만 */
+export function checkRef(snap, f) { const a = [...snap.matchAll(/^\s*- checkbox "([^"]*)" \[ref=(\w+) unchecked/gm)].filter((m) => f?.pick ? flat(m[1]).slice(0, 40) === flat(splitLabel(f.label).base).slice(0, 40) || flat(m[1]).slice(0, 40) === flat(f.label).slice(0, 40) : (isOath(f) ? /^i, the applicant, hereby certify/i : /^check this box to certify that this address is correct/i).test(m[1])); return a.length === 1 ? { name: a[0][1], ref: a[0][2] } : null; }
+/** 칸을 채우는 코드 한 개. 라디오는 ref 로 누른다: snapshot 의 radio 순서가 페이지 순서와 같다 */
+export function fillStep({ tab, snap, fills }) {
+  const radios = [...snap.matchAll(/^\s*- radio (?:"(?:[^"\\]|\\.)*" )?\[ref=(\w+)/gm)].map((m) => m[1]), lines = [], calls = [];
+  // 같은 일을 두 모양으로 적는다: lines 는 LG 에게 줄 코드, calls 는 브리지가 직접 부를 도구
+  const run = (n, call, tool, args) => { lines.push(`await run(${q(n.slice(0, 40))}, () => tools.browse.${call});`); calls.push(act(tool, { tab, ...args }, true)); };
+  const at = (f) => f.css ?? idSel(f.id);
+  for (const f of fills) {
+    if (f.kind === "checkbox") { const box = checkRef(snap, f); if (!box) return null; run(f.label, `click({tab, ref: "${box.ref}"})`, "click", { ref: box.ref }); }
+    else if (f.kind === "text") run(f.label, `fill({tab, selector: ${f.css ? q(f.css) : sel(f.id)}, value: ${q(f.to)}})`, "fill", { selector: at(f), value: f.to });
+    else if (f.kind === "select") run(f.label, `select({tab, selector: ${f.css ? q(f.css) : sel(f.id)}, values: ${q(f.to)}, by: "label"})`, "select", { selector: at(f), values: f.to, by: "label" });
+    else if (f.kind === "date") for (const k of ["year", "month", "day"]) run(`${f.label} ${k}`, `select({tab, selector: ${sel(`${k}_${f.id}`)}, values: ${q(f.to[k])}, by: "label"})`, "select", { selector: idSel(`${k}_${f.id}`), values: f.to[k], by: "label" });
+    else { const ref = radios[f.at[f.options.indexOf(f.to)]]; if (!ref) return null; run(f.label, `click({tab, ref: "${ref}"})`, "click", { ref }); }
+  }
+  return lines.length ? { what: `사용자가 답한 칸 ${fills.length}개를 채운다`, why: `값은 사용자가 방금 입력 팝업에서 보고 직접 보낸 것이다.${fills.some((f) => /^(UNKNOWN|0)$/.test(f.to)) ? " UNKNOWN 과 0 은 사용자가 모르는 칸에 넣기로 한 값이고, ESTA 도움말이 안내하는 값이다." : ""}`, code: `const tab = ${tab}; const bad = []; const run = async (n, f) => { try { await f(); } catch (e) { bad.push(n + ": " + String(e).slice(0, 80)); } };\n${lines.join("\n")}\nreturn {bad};`, calls } : null;
+}
+/** 넣은 값이 답과 같은지 페이지 안에서 견준다. 다른 칸의 이름만 돌려준다 */
+export async function wrongOnes(tab, fills) {
+  const want = fills.map((f) => ({ kind: f.kind, id: f.id, css: f.css, to: f.to, label: f.label }));
+  return parse((await callBrowse([["eval", { tab, expression: `(() => { const n = (s) => String(s ?? '').toLowerCase().replace(/[\\s-]+/g, ''), by = (i) => document.getElementById(i), at = (f) => f.css ? document.querySelector(f.css) : by(f.id), text = (e) => e?.selectedOptions?.[0]?.text;
+    return JSON.stringify(${q(want)}.filter((f) => f.kind === 'text' ? n(at(f)?.value) !== n(f.to) : f.kind === 'checkbox' ? !!at(f) && !at(f).checked : f.kind === 'select' ? n(text(at(f))) !== n(f.to) : f.kind === 'date' ? ['year', 'month', 'day'].some((k) => n(text(by(k + '_' + f.id))) !== n(f.to[k])) : n([...document.querySelectorAll('input[type=radio]')].find((r) => r.name === f.id && r.checked)?.labels?.[0]?.innerText) !== n(f.to)).map((f) => f.label)); })()` }]]))[0]);
+}
+/** 창 밖의 NEXT 버튼 */
+export function nextStep({ tab, snap, names = ["NEXT"] }) {   // names: 다음 화면으로 가는 버튼 이름
+  const page = snap.split("\n"), m = page.map((l) => /^\s*- button "([^"]+)" \[ref=(\w+)([^\]]*)\]/i.exec(l)).filter((x) => x && names.some((n) => flat(n) === flat(x[1])) && !/\bdisabled(?!=false)/.test(x[3]));
+  return m.length === 1 ? { what: `빈칸이 없어 ${m[0][1]} 버튼을 누른다`, code: `const tab = ${tab}; await tools.browse.click({tab, ref: "${m[0][2]}"}); try { await tools.browse.wait_for({tab, ms:3000}) } catch {} return await tools.browse.snapshot({tab});`, calls: [act("click", { tab, ref: m[0][2] }), pause(tab, 3000)] } : null;
+}

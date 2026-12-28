@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="ko">
+<head><script>/* 앱: 브리지(8790)에도 앱이 준 쿠키를 보내고, 앱 안 사이트 화면으로 가는 링크를 단다. 앱에는 CPU 1개용 스냅샷만 들어 있어 CPU 를 바꾸는 단추는 감춘다 (site.sh 가 intent://site#Intent;scheme=modugpt;package=ai.modu.gpt;end 와 사이트 보기 를 채운다) */
+window.MODU_APP = !"intent://site#Intent;scheme=modugpt;package=ai.modu.gpt;end".startsWith("intent:");   // PC 의 앱은 127.0.0.1 이어도 모든 기능을 보인다. Android 는 웹처럼 localhost 에서만 모두 보인다
+window.MODU_G = "intent://site#Intent;scheme=modugpt;package=ai.modu.gpt;end".startsWith("intent:");   // Android: 모쥐 는 앱 안에서 따로 돈다 (app/node/modug.mjs)
+(() => { const f = window.fetch; window.fetch = (u, o) => f(u, /^http:\/\/(127\.0\.0\.1|localhost):8790\b/.test(String(u?.url ?? u)) ? { ...o, credentials: "include" } : o);
+addEventListener("DOMContentLoaded", () => { document.getElementById("cpus")?.style.setProperty("display", "none"); const at = document.getElementById("browserInstall"); if (!at) return; const a = document.createElement("a"); a.id = "siteLink"; a.href = "intent://site#Intent;scheme=modugpt;package=ai.modu.gpt;end"; a.textContent = "사이트 보기"; a.style.cssText = "color:#9fd;font-size:12px"; at.after(a); at.style.display = "none"; });
+
+addEventListener("DOMContentLoaded", () => { if (/Android|iPhone|iPad/.test(navigator.userAgent)) keep(); if (/Android/.test(navigator.userAgent) && !window.MODU_G) hold(); });   // PC 의 앱에서는 필요 없다
+/* 다른 앱을 보는 동안 Android 는 메모리를 많이 쓰는 뒤쪽 탭(VM)부터 끝낸다. 소리를 재생하는 탭은 뒤로 미루므로 소리 없는 10초짜리를 되풀이해 튼다.
+   Chrome 의 재생 알림에서 멈추면 꺼지고, 화면을 다시 누르면 켜진다 */
+function hold() {
+  const rate = 8000, n = rate * 10, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer), s = (at, t) => { for (let i = 0; i < t.length; i++) b[at + i] = t.charCodeAt(i); };
+  s(0, "RIFF"); v.setUint32(4, 36 + n, true); s(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, "data"); v.setUint32(40, n, true);
+  const a = new Audio(URL.createObjectURL(new Blob([b], { type: "audio/wav" }))); a.loop = true; a.id = "vmHold"; a.hidden = true; document.body.append(a);
+  if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: "모두의 쥐피티", artist: "모쥐 를 켜 두는 중 (소리 없음)" });
+  const on = () => { if (a.paused) a.play().catch(() => {}); }; for (const e of ["pointerup", "keydown"]) addEventListener(e, on, true);
+}
+
+/* 그래도 탭이 끝났으면 대화를 되살린다. 이 탭의 sessionStorage 에만 두므로 탭을 닫으면 사라진다 */
+function keep() {
+  const chat = document.getElementById("chat"), msg = document.getElementById("msg"), KEY = "modu-chat"; if (!chat || !msg) return;
+  let old = {}; try { old = JSON.parse(sessionStorage.getItem(KEY)) ?? {}; } catch { }
+  const box = document.createElement("div"); box.id = "keptChat"; box.innerHTML = old.html ?? "";
+  if (box.textContent.trim()) { const p = document.createElement("p"); p.className = "muted"; p.textContent = "화면을 다시 불러왔습니다. 위는 그 전의 대화입니다."; const st = document.createElement("style"); st.textContent = "#keptChat .old{margin-bottom:12px;white-space:pre-wrap}"; box.querySelectorAll(".muted.kept").forEach((e) => e.remove()); p.classList.add("kept"); box.append(p); chat.prepend(st, box); }
+  if (old.draft && !msg.value) msg.value = old.draft;
+  const save = () => {
+    const c = document.createElement("div"); for (const e of [...(chat.querySelector("#keptChat")?.children ?? []), ...chat.querySelectorAll(":scope > .msg")]) if (!e.id) c.append(e.cloneNode(true));
+    c.querySelectorAll("button,img,video,canvas,script,.kept").forEach((e) => e.remove()); c.querySelectorAll("[id]").forEach((e) => e.removeAttribute("id")); c.querySelectorAll(".msg").forEach((e) => e.classList.replace("msg", "old"));
+    while (c.childElementCount > 1 && c.innerHTML.length > 1e6) c.firstElementChild.remove();
+    try { sessionStorage.setItem(KEY, JSON.stringify({ html: c.innerHTML, draft: msg.value })); } catch { }
+  };
+  let timer = 0; const soon = () => { timer ||= setTimeout(() => { timer = 0; save(); }, 1000); };
+  new MutationObserver(soon).observe(chat, { childList: true, subtree: true, characterData: true }); msg.addEventListener("input", soon); document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
+}
+})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 시트</title>
+<style>
+  :root { --green: #1f6f43; --line: #d9dedb; --head: #f1f4f2; --ink: #1d2421; --soft: #5d6963; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.4 system-ui, "Malgun Gothic", sans-serif; color: var(--ink); background: #fff; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 12px; }
+  button:hover:not(:disabled) { background: var(--head); }
+  button:disabled { color: #9aa39e; cursor: default; }
+  button.main { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+  button.main:hover:not(:disabled) { background: #185a36; }
+  button.main:disabled { background: #a9bdb1; border-color: #a9bdb1; color: #fff; }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+  .ask { display: flex; gap: 8px; padding: 10px 12px; align-items: flex-start; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .ask b { padding: 7px 4px 0 0; color: var(--green); font-size: 16px; }
+  .ask textarea { flex: 1 1 320px; min-width: 0; height: 36px; max-height: 140px; resize: vertical; padding: 7px 10px; border: 1px solid #b9c2bd; border-radius: 6px; }
+  .ask label { padding-top: 7px; white-space: nowrap; }
+  .state { display: flex; gap: 12px; padding: 5px 12px; font-size: 13px; color: var(--soft); border-bottom: 1px solid var(--line); min-height: 30px; }
+  .state .err { color: #a32018; }
+  #note { padding: 8px 12px; background: #eef5f0; border-bottom: 1px solid var(--line); white-space: pre-wrap; max-height: 96px; overflow: auto; }
+  #note[hidden] { display: none; }
+  .bar { display: flex; border-bottom: 1px solid var(--line); height: 32px; }
+  #where { width: 84px; flex: none; text-align: center; border: 0; border-right: 1px solid var(--line); line-height: 32px; }
+  .bar i { padding: 6px 10px; color: var(--soft); font-family: Georgia, serif; }
+  #fx { flex: 1; min-width: 0; border: 0; padding: 0 8px; font-family: Consolas, "Malgun Gothic", monospace; }
+  #fx:focus { outline: 2px solid var(--green); outline-offset: -2px; }
+  #grid { flex: 1; overflow: auto; position: relative; outline: none; }
+  table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; }
+  th, td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); height: 26px; padding: 3px 7px; overflow: hidden; }
+  th { background: var(--head); font-weight: 500; font-size: 12px; color: var(--soft); position: sticky; user-select: none; }
+  thead th { top: 0; z-index: 2; } tbody th { left: 0; z-index: 1; padding: 3px 0; text-align: center; vertical-align: top; }
+  thead th:first-child { left: 0; z-index: 3; }
+  th.on { background: #d5e6db; color: var(--ink); }
+  td { cursor: cell; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.top { font-weight: 700; background: #eef5f0; }
+  td.mine { background: #fff6d6; }
+  td.bad { color: #a32018; }
+  td.in { background-image: linear-gradient(#1f6f4322, #1f6f4322); }
+  td.cur { outline: 2px solid var(--green); outline-offset: -2px; }
+  td.empty { color: var(--soft); }
+  #edit { position: absolute; z-index: 4; border: 2px solid var(--green); padding: 2px 6px; background: #fff; font-family: Consolas, "Malgun Gothic", monospace; min-width: 120px; }
+  #edit[hidden] { display: none; }
+  .foot { display: flex; border-top: 1px solid var(--line); background: var(--head); align-items: stretch; min-height: 36px; }
+  #tabs { display: flex; overflow-x: auto; flex: 1; min-width: 0; }
+  #tabs button { border: 0; border-right: 1px solid var(--line); border-radius: 0; background: none; padding: 8px 14px; white-space: nowrap; max-width: 210px; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  #tabs button[aria-selected=true] { background: #fff; font-weight: 700; color: var(--green); box-shadow: inset 0 -3px var(--green); }
+  #more { border: 0; border-left: 1px solid var(--line); background: none; max-width: 150px; }
+  #more[hidden] { display: none; }
+  #sum { padding: 8px 12px; color: var(--soft); font-size: 13px; white-space: nowrap; }
+  @media (max-width: 700px) { #sum { display: none; } .ask b { display: none; } }
+</style>
+</head>
+<body>
+<form class="ask" id="ask">
+  <b>AI 시트</b>
+  <textarea id="q" aria-label="질문" placeholder="예: 노트북 3개를 가격, 무게로 비교하고 평균 가격도 계산해줘 (Ctrl+Enter)"></textarea>
+  <label><input type="checkbox" id="keep" disabled> 지금 표를 고치기</label>
+  <button class="main" id="go">실행</button>
+  <button type="button" id="stop" hidden>멈추기</button>
+  <button type="button" id="save" disabled>엑셀로 저장</button>
+</form>
+<div class="state"><span id="state" role="status">질문을 적으면 답이 표로 나옵니다. 칸에 =SUM(B2:B4) 같은 수식을 직접 넣어도 됩니다.</span><span id="model"></span></div>
+<div id="note" hidden></div>
+<div class="bar"><input id="where" readonly aria-label="고른 칸" value="A1"><i>fx</i><input id="fx" aria-label="수식 입력줄" autocomplete="off" spellcheck="false"></div>
+<div id="grid" tabindex="0" role="grid" aria-label="시트"><table><colgroup></colgroup><thead></thead><tbody></tbody></table><input id="edit" hidden aria-label="칸 고치기" autocomplete="off" spellcheck="false"></div>
+<div class="foot"><div id="tabs" role="tablist"></div><select id="more" hidden aria-label="이전 답과 생각 탭"></select><span id="sum"></span></div>
+<script type="module">
+import { makeEngine, sheetsIn, isFormula, shift, show, colName, cellName, XlError, FUNCTIONS } from "./sheet/formula.mjs";
+import { readAnswer, readTool, thoughtLines, thoughtTitle, FORMAT } from "./sheet/answer.mjs";
+import { toXlsx } from "./sheet/xlsx.mjs";
+
+const BRIDGE = "http://127.0.0.1:8790", CLIENT = `sheet-${crypto.randomUUID()}`, RECENT = 5, KEEP = 20, MAX_ROWS = 1000, MAX_COLS = 52, STORE = "ai-sheet-runs", INBOX = "ai-sheet-inbox";
+const $ = (id) => document.getElementById(id);
+const blank = () => ({ q: "", t: Date.now(), title: "", note: "", model: "", cells: {}, thoughts: [], tools: [] });
+let runs = load(), run = blank(), tab = "결과", cur = { r: 0, c: 0 }, end = { r: 0, c: 0 }, engine, editing = null, undo = [], redo = [], ctl = null, seq = 0;
+
+function load() { try { const v = JSON.parse(localStorage.getItem(STORE)); const l = Array.isArray(v) ? v : []; [...l].reverse().forEach((x) => { x.id ??= nextId(l); }); return l; } catch { return []; } }
+function nextId(l) { return Math.max(0, ...l.map((x) => x.id ?? 0)) + 1; }
+function store() {
+  run.id ??= nextId(runs);
+  if (!runs.includes(run)) runs = [run, ...runs].slice(0, KEEP);   // 새 답이 맨 앞. 지난 답을 고쳐도 순서는 그대로
+  save();
+}
+// 다른 탭에서 연 AI 시트가 그사이 저장한 답도 함께 남긴다
+function merge() {
+  const more = load().filter((x) => !runs.some((y) => y.t === x.t));
+  for (const x of more) if (runs.some((y) => y.id === x.id)) x.id = nextId([...runs, ...more]);
+  if (more.length) runs = [...runs, ...more].sort((a, b) => b.t - a.t).slice(0, KEEP);
+}
+// 대화창에서 한 질문의 답을 받는다. 대화창은 받은 글만 넘기고 표로 바꾸는 일은 여기서 한다
+function takeInbox() {
+  let box; try { box = JSON.parse(localStorage.getItem(INBOX)); } catch { box = null; }
+  localStorage.removeItem(INBOX);
+  if (!Array.isArray(box)) return 0;
+  merge();
+  let n = 0;
+  for (const m of box) {
+    if (!m || typeof m.text !== "string" || !Number.isFinite(m.t) || runs.some((x) => x.t === m.t)) continue;
+    const a = readAnswer(m.text), steps = (l) => (Array.isArray(l) ? l : []).filter((s) => typeof s?.text === "string");
+    const x = { ...blank(), q: String(m.q ?? ""), t: m.t, from: "대화창", title: a.title, model: String(m.model ?? ""), cells: cellsOf(a), thoughts: steps(m.thoughts), tools: steps(m.tools), id: nextId(runs) };
+    x.note = [a.note, `대화창에서 한 질문: ${x.q}`].filter(Boolean).join("\n");
+    runs = [x, ...runs].sort((p, q) => q.t - p.t).slice(0, KEEP); n++;
+  }
+  if (n) save();
+  return n;
+}
+const cellsOf = (a) => { const cells = {}; a.grid.slice(0, MAX_ROWS).forEach((l, r) => l.slice(0, MAX_COLS).forEach((v, c) => { if (v !== "") cells[`${r},${c}`] = a.kind === "text" ? { v, lit: true } : { v }; })); return cells; };
+addEventListener("storage", (e) => {   // 대화창에서 방금 답이 왔다
+  if (e.key !== INBOX || !e.newValue) return;
+  const n = takeInbox(); if (!n) return;
+  if (!ctl && !Object.keys(run.cells).length) run = runs[0];
+  draw(); head(); if (!ctl) say(`대화창에서 한 질문의 답 ${n}개가 들어왔습니다. 답 탭에서 볼 수 있습니다.`);
+});
+function save() {
+  merge();
+  for (let n = runs.length; n > 0; n--) try { localStorage.setItem(STORE, JSON.stringify(runs.slice(0, n))); return; } catch { /* 자리가 모자라면 오래된 것부터 뺀다 */ }
+}
+
+// ------------------------------------------------------------ 탭과 칸
+// 지난 질문의 답은 "답 N" 탭으로 늘 들어 있다. 번호는 바뀌지 않아 수식에서 가리켜도 된다
+const past = () => runs.filter((x) => x !== run);
+const nameOf = (x) => x === run ? "결과" : `답 ${x.id}`;
+const runOf = (name) => { if (name === "결과") return run; const m = /^답 (\d+)$/.exec(name); return m ? past().find((x) => x.id === +m[1]) ?? null : null; };
+const INNER = "\u0001";   // 지난 답의 생각, 도구 탭: "답 N\u0001생각 1"
+function resolve(name, from) {
+  const m = /^답 (\d+)$/.exec(name);
+  if (m && run.id === +m[1]) return "결과";
+  const base = from.split(INNER)[0];
+  if (base === "결과" || !/^(결과|생각 \d+|도구)$/.test(name)) return name;
+  return name === "결과" ? base : base + INNER + name;
+}
+const HEAD = { 도구: ["시각", "도구", "결과", "입력", "출력"], 기록: ["시각", "질문", "제목", "모델", "물은 곳"] };
+const time = (t) => new Date(t).toLocaleTimeString("ko-KR"), stamp = (t) => new Date(t).toLocaleString("ko-KR");
+function lines(full) {   // 결과가 아닌 탭의 내용. 모두 글로만 다룬다
+  const [base, inner] = full.split(INNER), name = inner ?? base, run_ = inner ? runOf(base) : run;
+  const m = /^생각 (\d+)$/.exec(name), x = m && run_?.thoughts[m[1] - 1];
+  if (m) return x ? [[`생각 ${m[1]} · ${time(x.t)}`], ...thoughtLines(x.text).map((s) => [s])] : [];
+  if (name === "도구") return [HEAD.도구, ...(run_?.tools ?? []).map((x) => { const j = readTool(x.text); return [time(x.t), j.name, j.state, j.input, j.output]; })];
+  if (name === "기록") return [HEAD.기록, ...runs.map((x) => [stamp(x.t), x.q || "(직접 적은 표)", x.title, x.model, x.from ?? "AI 시트"])];
+  return [];
+}
+let cache = {};
+const sheetOf = (name) => cache[name] ??= lines(name);
+const names = () => ["결과", ...past().map(nameOf), ...run.thoughts.map((_, i) => `생각 ${i + 1}`), "도구", "기록"];
+function cellAt(name, r, c) {
+  const x = runOf(name); if (x) return x.cells[`${r},${c}`] ?? null;
+  const v = sheetOf(name)[r]?.[c];
+  return v === undefined || v === "" ? null : { v, lit: true };
+}
+function sizeOf(name) {
+  const x = runOf(name); if (!x) { const s = sheetOf(name); return [s.length, Math.max(0, ...s.map((x) => x.length))]; }
+  let r = 0, c = 0; for (const k of Object.keys(x.cells)) { const [a, b] = k.split(",").map(Number); r = Math.max(r, a + 1); c = Math.max(c, b + 1); }
+  return [r, c];
+}
+const recalc = () => { cache = {}; engine = makeEngine(cellAt, (n) => { const [b, i] = n.split(INNER); return i ? !!runOf(b) && (i === "도구" || !!runOf(b).thoughts[i.slice(3) - 1]) : names().includes(n); }, resolve); };
+const box = () => [Math.min(cur.r, end.r), Math.min(cur.c, end.c), Math.max(cur.r, end.r), Math.max(cur.c, end.c)];
+const shown = (name, r, c) => { const x = cellAt(name, r, c); if (!x) return ""; const v = x.lit ? null : engine.value(name, r, c); return !x.lit && (isFormula(x.v) || (/^-?\d{5,}(\.\d+)?$/.test(x.v) && typeof v === "number")) ? show(v) : String(x.v); };
+
+// ------------------------------------------------------------ 그리기
+function widths(name, cols) {
+  if (name.startsWith("생각")) return [760, ...Array(Math.max(0, cols - 1)).fill(90)];
+  if (name === "도구") return [90, 90, 60, 420, 420, ...Array(Math.max(0, cols - 5)).fill(90)];
+  if (name === "기록") return [170, 420, 200, 130, 90, ...Array(Math.max(0, cols - 5)).fill(90)];
+  const rows = Math.min(60, sizeOf(name)[0]);
+  return Array.from({ length: cols }, (_, c) => { let w = 0; for (let r = 0; r < rows; r++) { let n = 0; for (const ch of shown(name, r, c).slice(0, 60)) n += ch > "\u00ff" ? 14 : 8; w = Math.max(w, n); } return Math.min(340, Math.max(90, w + 20)); });
+}
+function draw() {
+  if (!names().includes(tab)) tab = "결과";
+  recalc();
+  const [ur, uc] = sizeOf(tab), rows = Math.min(MAX_ROWS, Math.max(30, ur + 5, end.r + 2)), cols = Math.min(MAX_COLS, Math.max(runOf(tab) ? 10 : 6, uc + 2, end.c + 2)), t = $("grid").querySelector("table");
+  t.querySelector("colgroup").replaceChildren(...[44, ...widths(tab, cols)].map((w) => { const c = document.createElement("col"); c.style.width = `${w}px`; return c; }));
+  const cell = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+  const h = document.createElement("tr"); h.append(cell("th", "")); for (let c = 0; c < cols; c++) h.append(cell("th", colName(c)));
+  t.querySelector("thead").replaceChildren(h);
+  const body = [];
+  for (let r = 0; r < rows; r++) {
+    const tr = document.createElement("tr"); tr.append(cell("th", r + 1));
+    for (let c = 0; c < cols; c++) {
+      const x = cellAt(tab, r, c), td = document.createElement("td");
+      td.dataset.r = r; td.dataset.c = c;
+      if (x) {
+        const v = engine.value(tab, r, c);
+        td.textContent = shown(tab, r, c);
+        if (typeof v === "number") td.classList.add("num");
+        if (v instanceof XlError) { td.classList.add("bad"); td.title = WHY[v.code] ?? ""; }
+        if (x.user) { td.classList.add("mine"); td.title ||= "직접 고친 칸 (AI 가 덮어쓰지 않습니다)"; }
+        else if (isFormula(x.v) && !x.lit) td.title ||= x.v;
+      }
+      if (r === 0 && uc && c < uc) td.classList.add("top");
+      tr.append(td);
+    }
+    body.push(tr);
+  }
+  t.querySelector("tbody").replaceChildren(...body);
+  tabsBar(); mark();
+}
+const WHY = { "#DIV/0!": "0 이나 빈칸으로 나눴습니다", "#NAME?": "모르는 함수이거나 수식을 잘못 적었습니다", "#REF!": "없는 칸이나 탭을 가리킵니다", "#N/A": "찾는 값이 없습니다", "#VALUE!": "숫자가 아닌 값을 계산했습니다", "#NUM!": "계산할 수 없는 숫자입니다", "#순환!": "수식이 자기 자신을 다시 가리킵니다" };
+const tdAt = (r, c) => $("grid").querySelector(`td[data-r="${r}"][data-c="${c}"]`);
+function mark(scroll) {
+  const [r0, c0, r1, c1] = box(), many = r0 !== r1 || c0 !== c1, g = $("grid");
+  for (const e of g.querySelectorAll(".cur,.in,th.on")) e.classList.remove("cur", "in", "on");
+  if (many) for (const e of g.querySelectorAll("td")) if (+e.dataset.r >= r0 && +e.dataset.r <= r1 && +e.dataset.c >= c0 && +e.dataset.c <= c1) e.classList.add("in");
+  const td = tdAt(cur.r, cur.c); td?.classList.add("cur");
+  g.querySelectorAll("thead th").forEach((e, i) => e.classList.toggle("on", i - 1 >= c0 && i - 1 <= c1));
+  g.querySelectorAll("tbody th").forEach((e, i) => e.classList.toggle("on", i >= r0 && i <= r1));
+  if (scroll) {   // 고정된 제목 줄과 번호 열에 가리지 않게 한다
+    const e = tdAt(end.r, end.c); if (e) { const y = e.offsetTop - 27, x = e.offsetLeft - 45; if (y < g.scrollTop) g.scrollTop = y; else if (e.offsetTop + e.offsetHeight > g.scrollTop + g.clientHeight) g.scrollTop = Math.min(y, e.offsetTop + e.offsetHeight - g.clientHeight); if (x < g.scrollLeft) g.scrollLeft = x; else if (e.offsetLeft + e.offsetWidth > g.scrollLeft + g.clientWidth) g.scrollLeft = Math.min(x, e.offsetLeft + e.offsetWidth - g.clientWidth); }
+  }
+  $("where").value = many ? `${cellName(r0, c0)}:${cellName(r1, c1)}` : cellName(cur.r, cur.c);
+  if (!editing) $("fx").value = cellAt(tab, cur.r, cur.c)?.v ?? "";
+  $("fx").readOnly = !runOf(tab);
+  const n = []; let k = 0; if (many) for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const v = engine.value(tab, r, c); if (v !== null) k++; if (typeof v === "number") n.push(v); }
+  $("sum").textContent = n.length ? `합계 ${show(n.reduce((a, b) => a + b, 0))} · 평균 ${show(n.reduce((a, b) => a + b, 0) / n.length)} · 개수 ${k}` : k ? `개수 ${k}` : "";
+}
+const label = (x) => { const s = x.title || x.q || "직접 적은 표"; return s.length > 12 ? `${s.slice(0, 12)}…` : s; };
+function tabsBar() {
+  const old = Math.max(0, run.thoughts.length - RECENT), older = past().slice(RECENT), list = names().filter((n) => { const m = /^생각 (\d+)$/.exec(n); return n === tab || !(m ? m[1] <= old : older.some((x) => nameOf(x) === n)); });
+  $("tabs").replaceChildren(...list.map((n) => {
+    const b = document.createElement("button"), m = /^생각 (\d+)$/.exec(n), x = n !== "결과" && runOf(n), title = m && thoughtTitle(run.thoughts[m[1] - 1].text);
+    b.type = "button"; b.role = "tab"; b.dataset.tab = n; b.setAttribute("aria-selected", String(n === tab)); b.tabIndex = n === tab ? 0 : -1;
+    b.textContent = n === "결과" ? "★ 결과" : x ? `${n} ${label(x)}` : m ? `${n}${title ? ` ${title}` : ""}` : n === "도구" ? `도구 ${run.tools.length}` : `기록 ${runs.length}`; b.title = x ? `${stamp(x.t)} ${x.from ? `[${x.from}] ` : ""}${x.q}` : b.textContent;
+    b.onclick = () => go(n);
+    return b;
+  }));
+  if (ctl) { const s = document.createElement("button"); s.type = "button"; s.disabled = true; s.textContent = "● 생각 중"; $("tabs").insertBefore(s, $("tabs").children[$("tabs").children.length - 2]); }
+  $("more").hidden = !old && !older.length;
+  $("more").replaceChildren(new Option(`더 보기 ${old + older.length}개`, ""), ...older.map((x) => new Option(`${nameOf(x)} ${label(x)}`, nameOf(x))), ...run.thoughts.slice(0, old).map((x, i) => new Option(`생각 ${i + 1} ${thoughtTitle(x.text)}`, `생각 ${i + 1}`)));
+}
+$("more").onchange = (e) => e.target.value && go(e.target.value);
+function go(name) { commit(); tab = name; cur = { r: 0, c: 0 }; end = { ...cur }; $("grid").scrollTo(0, 0); draw(); $("tabs").querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+$("tabs").onkeydown = (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return; const l = [...$("tabs").querySelectorAll("[role=tab]")], b = l[(l.findIndex((x) => x.dataset.tab === tab) + d + l.length) % l.length]; go(b.dataset.tab); $("tabs").querySelector("[aria-selected=true]").focus(); };
+
+// ------------------------------------------------------------ 고치기
+const snap = (x) => ({ x, cells: JSON.stringify(x.cells) });
+const say = (text, err) => { $("state").textContent = text; $("state").className = err ? "err" : ""; };
+function change(f) { undo.push(snap(runOf(tab))); if (undo.length > 100) undo.shift(); redo = []; f(); if (!ctl && Object.keys(run.cells).length) store(); else save(); draw(); head(); }
+function put(r, c, v) { if (r < 0 || c < 0 || r >= MAX_ROWS || c >= MAX_COLS) return; const { cells } = runOf(tab); if (v === "") delete cells[`${r},${c}`]; else cells[`${r},${c}`] = { v, user: true }; }
+const back = (from, to) => { if (!from.length) return; const { x, cells } = from.pop(); to.push(snap(x)); x.cells = JSON.parse(cells); if (tab !== nameOf(x)) tab = names().includes(nameOf(x)) ? nameOf(x) : tab; save(); draw(); head(); };
+const frozen = () => { if (!runOf(tab)) { say("생각, 도구, 기록 탭은 보기만 할 수 있습니다. 결과나 답 탭에서 ='생각 1'!A2 처럼 가져다 쓸 수 있습니다."); return true; } if (ctl && tab === "결과") { say("답을 받는 동안에는 고칠 수 없습니다."); return true; } return false; };
+function edit(start, where = "cell") {
+  if (frozen()) return;
+  editing = { ...cur, where, ins: null, was: cellAt(tab, cur.r, cur.c)?.v ?? "" };
+  end = { ...cur }; mark(true);
+  const e = $("edit"), td = tdAt(cur.r, cur.c), v = start ?? editing.was;
+  $("fx").value = v;
+  if (where === "cell") { Object.assign(e.style, { left: `${td.offsetLeft}px`, top: `${td.offsetTop}px`, width: `${Math.max(140, td.offsetWidth)}px`, height: `${Math.max(27, Math.min(60, td.offsetHeight))}px` }); e.value = v; e.hidden = false; e.focus(); e.setSelectionRange(v.length, v.length); }
+}
+const field = () => editing.where === "cell" ? $("edit") : $("fx");
+function commit(dr = 0, dc = 0) {
+  if (!editing) return;
+  const { r, c, was } = editing, v = field().value; editing = null; $("edit").hidden = true;
+  if (v !== was) change(() => put(r, c, v));
+  if (dr || dc) move(dr, dc); else mark();
+}
+function cancel() { editing = null; $("edit").hidden = true; mark(); $("grid").focus(); }
+for (const id of ["edit", "fx"]) {
+  $(id).oninput = () => { editing && (editing.ins = null); $(id === "edit" ? "fx" : "edit").value = $(id).value; };
+  $(id).onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); if (!editing) return; commit(e.key === "Enter" ? (e.shiftKey ? -1 : 1) : 0, e.key === "Tab" ? (e.shiftKey ? -1 : 1) : 0); $("grid").focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); cancel(); }
+    e.stopPropagation();
+  };
+}
+$("fx").onfocus = () => { if (!editing && runOf(tab) && !(ctl && tab === "결과")) edit(undefined, "fx"); };
+$("fx").onblur = $("edit").onblur = () => setTimeout(() => { if (editing && document.activeElement !== field()) commit(); }, 0);
+// 수식을 적는 중에 다른 칸을 누르면 그 칸 주소를 넣는다
+function insertRef(a, b) {
+  const f = field(), ins = editing.ins ?? { at: f.selectionStart, len: f.selectionEnd - f.selectionStart };
+  const s = cellName(Math.min(a.r, b.r), Math.min(a.c, b.c)) + (a.r !== b.r || a.c !== b.c ? `:${cellName(Math.max(a.r, b.r), Math.max(a.c, b.c))}` : "");
+  f.value = f.value.slice(0, ins.at) + s + f.value.slice(ins.at + ins.len);
+  editing.ins = { at: ins.at, len: s.length }; f.setSelectionRange(ins.at + s.length, ins.at + s.length); $("fx").value = f.value;
+}
+const wantsRef = () => editing && isFormulaStart(field().value) && (editing.ins || /[=(,;:+\-*/^&<>]\s*$/.test(field().value.slice(0, field().selectionStart)));
+const isFormulaStart = (v) => /^\s*=/.test(v);
+const posOf = (e) => { const td = e.target.closest?.("td"); return td && { r: +td.dataset.r, c: +td.dataset.c }; };
+let drag = null;
+$("grid").onmousedown = (e) => {
+  const p = posOf(e); if (!p || e.button) return;
+  if (wantsRef()) { e.preventDefault(); drag = { ref: p }; insertRef(p, p); return; }
+  e.preventDefault(); commit(); if (!e.shiftKey) cur = p; end = p; drag = { sel: true }; $("grid").focus({ preventScroll: true }); mark();
+};
+$("grid").onmouseover = (e) => { const p = drag && posOf(e); if (!p) return; if (drag.ref) insertRef(drag.ref, p); else { end = p; mark(); } };
+addEventListener("mouseup", () => { drag = null; });
+$("grid").ondblclick = (e) => { const p = posOf(e); if (!p || editing) return; if (tab === "기록" && runs[p.r - 1]) { if (!ctl) open(runs[p.r - 1]); } else edit(); };
+function move(dr, dc, extend) {
+  const p = extend ? end : cur, n = { r: Math.min(MAX_ROWS - 1, Math.max(0, p.r + dr)), c: Math.min(MAX_COLS - 1, Math.max(0, p.c + dc)) };
+  end = n; if (!extend) cur = { ...n };
+  if (!tdAt(n.r + 1, n.c + 1)) draw();
+  mark(true);
+}
+function fill() {   // Ctrl+D: 고른 범위의 첫 줄을 아래로 채운다
+  const [r0, c0, r1, c1] = box(); if (frozen() || r0 === r1) return;
+  change(() => { for (let c = c0; c <= c1; c++) { const v = cellAt(tab, r0, c)?.v ?? ""; for (let r = r0 + 1; r <= r1; r++) put(r, c, shift(String(v), r - r0, 0)); } });
+}
+$("grid").onkeydown = (e) => {
+  if (e.target !== $("grid") || e.isComposing) return;
+  const mod = e.ctrlKey || e.metaKey, arrow = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key], k = e.key.toLowerCase();
+  if (arrow) move(...arrow, e.shiftKey);
+  else if (mod && k === "z") frozen() || back(undo, redo); else if (mod && k === "y") frozen() || back(redo, undo); else if (mod && k === "d") fill();
+  else if (mod && k === "a") { const [r, c] = sizeOf(tab); cur = { r: 0, c: 0 }; end = { r: Math.max(0, r - 1), c: Math.max(0, c - 1) }; mark(); }
+  else if (e.key === "Enter" && tab === "기록" && runs[cur.r - 1]) { if (!ctl) open(runs[cur.r - 1]); }
+  else if (e.key === "Enter") move(e.shiftKey ? -1 : 1, 0);
+  else if (e.key === "Tab" && !(e.shiftKey ? cur.c === 0 : cur.c >= sizeOf(tab)[1])) move(0, e.shiftKey ? -1 : 1);
+  else if (e.key === "F2") edit();
+  else if (e.key === "Delete" || e.key === "Backspace") { if (!frozen()) { const [r0, c0, r1, c1] = box(); change(() => { for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) put(r, c, ""); }); } }
+  else if (!mod && !e.altKey && e.key.length === 1) edit(e.key); else if (e.key === "Process" || e.keyCode === 229) { edit(""); return; }   // 한글 입력
+  else return;
+  e.preventDefault();
+};
+let clip = null;
+$("grid").addEventListener("copy", (e) => {
+  if (editing) return;
+  const [r0, c0, r1, c1] = box(), out = [];
+  for (let r = r0; r <= r1; r++) out.push(Array.from({ length: c1 - c0 + 1 }, (_, i) => { const s = shown(tab, r, c0 + i); return /[\t\n"]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; }).join("\t"));
+  const text = out.join("\n"); e.clipboardData.setData("text/plain", text); e.preventDefault();
+  clip = runOf(tab) ? { text, r0, c0, raw: Array.from({ length: r1 - r0 + 1 }, (_, i) => Array.from({ length: c1 - c0 + 1 }, (_, j) => String(cellAt(tab, r0 + i, c0 + j)?.v ?? ""))) } : null;
+});
+function readTsv(s) {
+  const rows = [[]]; let v = "", q = false; s = s.replaceAll("\r\n", "\n").replace(/\n$/, "");
+  for (let i = 0; i < s.length; i++) { const ch = s[i]; if (q) { if (ch === '"') { if (s[i + 1] === '"') { v += '"'; i++; } else q = false; } else v += ch; } else if (ch === '"' && v === "") q = true; else if (ch === "\t") { rows.at(-1).push(v); v = ""; } else if (ch === "\n") { rows.at(-1).push(v); v = ""; rows.push([]); } else v += ch; }
+  rows.at(-1).push(v); return rows;
+}
+$("grid").addEventListener("paste", (e) => {
+  if (editing) return; e.preventDefault(); if (frozen()) return;
+  const text = e.clipboardData.getData("text/plain").replaceAll("\r\n", "\n"), [r0, c0] = box(), own = clip?.text === text.replace(/\n$/, "") ? clip : null, rows = own?.raw ?? readTsv(text);
+  change(() => rows.forEach((l, i) => l.forEach((v, j) => put(r0 + i, c0 + j, own ? shift(v, r0 - own.r0, c0 - own.c0) : v))));
+  end = { r: Math.min(MAX_ROWS - 1, r0 + rows.length - 1), c: Math.min(MAX_COLS - 1, c0 + rows[0].length - 1) }; cur = { r: r0, c: c0 }; mark();
+});
+
+// ------------------------------------------------------------ 질문
+function open(x) { run = x; undo = []; redo = []; tab = "결과"; cur = { r: 0, c: 0 }; end = { ...cur }; head(); draw(); say(`${stamp(x.t)} 질문: ${x.q}`); $("grid").focus(); }
+function head() { $("note").hidden = !(run.title || run.note); $("note").textContent = [run.title, run.note].filter(Boolean).join("\n"); $("model").textContent = run.model; $("keep").disabled = !Object.keys(run.cells).length; $("save").disabled = !Object.keys(run.cells).length && !past().length; }
+function tsv() { const [r, c] = sizeOf("결과"); return Array.from({ length: Math.min(r, 60) }, (_, i) => Array.from({ length: c }, (_, j) => { const x = run.cells[`${i},${j}`]; return `${String(x?.v ?? "").replace(/\s+/g, " ")}${x?.user ? " [사용자가 고침]" : ""}`; }).join("\t")).join("\n"); }
+async function pull(x) {
+  const j = await (await fetch(`${BRIDGE}/chat/live?since=${seq}&client=${CLIENT}`)).json(); let n = 0;
+  for (const l of j.lines) if (l.n > seq) { seq = l.n; if (l.kind === "reasoning") { x.thoughts.push({ t: l.t, text: l.text }); n++; } else if (l.kind === "tool") { x.tools.push({ t: l.t, text: l.text }); n++; } else if (l.kind === "step") x.step = l.text; }
+  if (n && run === x) draw();
+  return j.tokens ? j.tokens.done + j.tokens.running : 0;
+}
+$("ask").onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $("q").value.trim(); if (!q || ctl) return;
+  commit();
+  const fix = $("keep").checked && !$("keep").disabled, x = blank(), before = run;
+  x.q = q;
+  const mine = fix ? Object.fromEntries(Object.entries(before.cells).filter(([, v]) => v.user)) : {};
+  const message = `${q}\n\n${fix ? `[지금 표] 첫 줄이 1행이다. 이 표를 고쳐서 표 전체를 다시 써라. 행과 열의 자리는 되도록 그대로 두고, [사용자가 고침] 칸의 값은 바꾸지 마라(그 표시는 답에 쓰지 마라).\n${tsv()}\n\n` : ""}${FORMAT}`;
+  if (fix) x.cells = structuredClone(before.cells);
+  ctl = new AbortController(); run = x; undo = []; redo = []; tab = "결과"; cur = { r: 0, c: 0 }; end = { ...cur };
+  $("go").disabled = true; $("stop").hidden = false; head(); draw();
+  const t0 = Date.now(); let tok = 0, busy = false;
+  const tick = () => say(`${x.step ?? "생각 중"} · ${Math.round((Date.now() - t0) / 1000)}초 · 생각 ${x.thoughts.length} · 도구 ${x.tools.length}${tok ? ` · 토큰 약 ${tok.toLocaleString()}` : ""}`);
+  tick();
+  const timer = setInterval(async () => { tick(); if (busy) return; busy = true; try { tok = await pull(x); } catch { /* 다음에 다시 */ } busy = false; }, 1000);
+  try {
+    const r = await fetch(`${BRIDGE}/chat`, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ message, client: CLIENT, exaoneKey: localStorage.getItem("exaone-key") || undefined }) });
+    const j = await r.json();
+    clearInterval(timer);
+    while (busy) await new Promise((f) => setTimeout(f, 50));
+    await pull(x).catch(() => {});
+    if (!r.ok || j.error) throw new Error(j.error ?? `브리지 응답 ${r.status}`);
+    x.model = j.model ?? "";
+    if (j.skill_title || j.dialog || j.fields || j.todo) { x.cells = {}; x.note = "이 질문은 스킬(사이트 진행)로 연결됐습니다. 스킬은 대화창에서 진행해 주세요."; }
+    else {
+      const a = readAnswer(j.text);
+      x.title = a.title; x.note = a.note; x.cells = cellsOf(a);
+      Object.assign(x.cells, mine);
+      if (a.kind === "text") x.note = "AI 가 표 형식으로 답하지 않아 글을 그대로 넣었습니다.";
+    }
+    ctl = null; store(); $("q").value = ""; $("keep").checked = false; head(); draw();
+    say(`끝났습니다 · ${Math.round((Date.now() - t0) / 1000)}초 · 칸을 두 번 누르면 고칠 수 있습니다`);
+  } catch (err) {
+    clearInterval(timer);
+    const stopped = err.name === "AbortError"; ctl = null;
+    run = before; head(); draw();
+    say(stopped ? "멈췄습니다. 이전 표로 돌아왔습니다." : `답을 받지 못했습니다: ${err.message}. 모두의 쥐피티가 켜져 있는지 확인해 주세요.`, !stopped);
+  } finally { ctl = null; $("go").disabled = false; $("stop").hidden = true; }
+};
+$("stop").onclick = () => ctl?.abort();
+$("q").onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); $("ask").requestSubmit(); } };
+
+// ------------------------------------------------------------ 엑셀 저장
+// 지난 답이 그때의 생각 탭처럼 파일에 없는 탭을 가리키면 수식 대신 계산한 값을 넣는다
+function fileCell(name, r, c) {
+  const x = cellAt(name, r, c);
+  return x && !x.lit && sheetsIn(x.v).some((s) => resolve(s, name) !== s || !names().includes(s) || s === "기록") ? { v: show(engine.value(name, r, c)), lit: true } : x;
+}
+$("save").onclick = () => {
+  commit(); recalc();
+  const list = names().filter((n) => n !== "기록" && (n !== "도구" || run.tools.length)).map((name) => { const [rows, cols] = sizeOf(name); return { name, rows, cols, head: true, widths: widths(name, cols).map((w) => Math.round(w / 8)), cell: (r, c) => fileCell(name, r, c), value: (r, c) => engine.value(name, r, c) }; });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([toXlsx(list)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  a.download = `${(run.title || "AI 시트").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim().slice(0, 60) || "AI 시트"}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  say(`${a.download} 을 저장했습니다. 수식도 함께 들어 있습니다.`);
+};
+$("fx").title = `쓸 수 있는 함수: ${FUNCTIONS.join(", ")}`;
+takeInbox(); run = runs[0] ?? run;
+head(); draw();
+</script>
+</body>
+</html>

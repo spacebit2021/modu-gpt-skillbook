@@ -1,0 +1,10 @@
+// 사람들은 이 앱을 "모쥐", "모지", "모G" 라고 부른다. 부르는 말은 질문이 아니므로 떼고 처리한다 ("모쥐야 오늘 날씨 어때" 에서 "모쥐" 를 검색하지 않게)
+const NAME = "(?:모지|모쥐|모\\s?[GgＧ]|모두의\\s?(?:GPT|gpt|지피티|쥐피티))", CALL = new RegExp(`^\\s*(?:(?:안녕|헤이|저기|하이|야)[\\s,!~.]+)?${NAME}(?:(?:야|아|님|씨)(?=[\\s,.!?~]|$)|(?=[\\s,.!?~]|$))[\\s,.!?~]*`);
+/** 앞에 붙은 부르는 말을 뗀다. 부르기만 했으면 "" */
+export function unname(text) {
+  const t = String(text ?? ""), m = CALL.exec(t); if (!m) return t;
+  const rest = t.slice(m[0].length); if (!rest.trim()) return "";
+  return /(야|아|님|씨)[\s,.!?~]*$|[,!~]\s*$/.test(m[0]) || rest.trim().length >= 6 && !/^(뜻|의미|란|이란)/.test(rest.trim()) ? rest : t;   // "모지 뜻" 처럼 그 낱말을 묻는 것은 그대로 둔다
+}
+export const HELLO = "네, 부르셨어요? 궁금한 것을 말씀해 주세요.";
+export const NAMES = '사람들은 너를 "모쥐", "모지", "모G"라고도 부른다. 모두 너의 이름이다.';

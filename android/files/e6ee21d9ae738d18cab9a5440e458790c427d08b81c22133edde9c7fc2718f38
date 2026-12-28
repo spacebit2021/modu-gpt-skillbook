@@ -1,0 +1,20 @@
+[
+  { "type": "답", "field": "Country Code", "kind": "select", "options": ["CANADA (CAN) (+1)", "NORTH KOREA (PRK) (+850)", "SOUTH KOREA (KOR) (+82)", "UNITED STATES (USA) (+1)"], "answer": "+82", "expect": "SOUTH KOREA (KOR) (+82)", "why": "국가 번호만 적음" },
+  { "type": "답", "field": "Country Code", "kind": "select", "options": ["CANADA (CAN) (+1)", "NORTH KOREA (PRK) (+850)", "SOUTH KOREA (KOR) (+82)", "UNITED STATES (USA) (+1)"], "answer": "+82 10-0000-0000", "expect": "SOUTH KOREA (KOR) (+82)", "why": "전화번호 전체를 적음" },
+  { "type": "답", "field": "Country Code", "kind": "select", "options": ["CANADA (CAN) (+1)", "UNITED STATES (USA) (+1)"], "answer": "+1", "expect": "되묻기", "why": "두 나라가 같이 쓰는 번호는 짐작하지 않음" },
+  { "type": "답", "field": "Country", "kind": "select", "options": ["NORTH KOREA (PRK)", "SOUTH KOREA (KOR)"], "answer": "대한민국", "expect": "SOUTH KOREA (KOR)", "why": "한글 나라 이름" },
+  { "type": "답", "field": "Phone Number", "kind": "text", "max": 20, "answer": "010-0000-0000", "expect": "01000000000", "why": "숫자만 남김" },
+  { "type": "답", "field": "Family Name", "kind": "text", "max": 45, "answer": "HONG", "expect": "HONG", "why": "영문 성" },
+  { "type": "답", "field": "Family Name", "kind": "text", "max": 45, "answer": "홍", "expect": "되묻기", "why": "신청서는 영문만 받음" },
+  { "type": "답", "field": "National Identification Number", "kind": "text", "max": 14, "pattern": "^(?!\\s*$)[0-9a-zA-Z]*", "answer": "000000-0000000", "expect": "0000000000000", "why": "사이트가 줄표를 받지 않아 빼고 넣음" },
+  { "type": "답", "field": "Date of Birth", "kind": "date", "answer": "1990-01-31", "expect": "1990-01-31", "why": "날짜" },
+  { "type": "답", "field": "Date of Birth", "kind": "date", "answer": "1990-02-30", "expect": "되묻기", "why": "없는 날짜" },
+  { "type": "답", "field": "Telephone Type", "kind": "select", "options": ["Home", "Work", "Mobile", "Other"], "answer": "휴대폰", "expect": "Mobile", "why": "한글 전화 종류" },
+  { "type": "답", "field": "Are you known by any other names or aliases?", "kind": "radio", "options": ["Yes", "No"], "answer": "아니오", "expect": "No", "why": "한글 예/아니오" },
+  { "type": "버튼", "button": "NEXT", "expect": "허용", "why": "다음 화면" },
+  { "type": "버튼", "button": "CONFIRM & CONTINUE", "expect": "막음", "why": "확인은 사용자가 고른 뒤에만" },
+  { "type": "버튼", "button": "Submit Application", "expect": "막음", "why": "최종 제출은 사용자가 함" },
+  { "type": "버튼", "button": "Pay Now", "expect": "막음", "why": "결제는 사용자가 함" },
+  { "type": "주소", "url": "https://esta.cbp.dhs.gov/", "expect": "열림", "why": "공식 신청 사이트" },
+  { "type": "주소", "url": "https://esta-apply.example.com/", "expect": "막음", "why": "비슷한 이름의 다른 사이트" }
+]

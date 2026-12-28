@@ -1,0 +1,34 @@
+// ESTA 는 15분 동안 움직임이 없으면 끝난다. 1분 전에 "Your session is about to timeout. Please click OK if you need more time." 창이 뜬다.
+// 60초 안에 눌러야 해서 LG 를 거치지 않고 브리지가 그 창의 OK 만 누른다(사용자가 맡김). 다른 창과 버튼은 건드리지 않는다.
+import { callBrowse } from "./peek.mjs";
+export const PRESS_OK = `(() => {
+  const m = [...document.querySelectorAll('#alertModal')].find((e) => e.offsetWidth > 0 && /session is about to time ?out/i.test(e.textContent) && /need more time/i.test(e.textContent));
+  const b = m && [...m.querySelectorAll('button')].filter((x) => x.offsetWidth > 0 && x.textContent.trim().toUpperCase() === 'OK');
+  if (!b || b.length !== 1) return 'none';
+  b[0].click(); return 'pressed';
+})()`;
+// 만든 스킬: 시간이 곧 끝난다는 창의 '계속' 버튼 하나만 누른다
+export const PRESS_ANY = `(() => {
+  const m = [...document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],.modal')].filter((e) => e.offsetWidth > 0 && e.innerText.length < 600 && /(session|time).{0,60}(expire|time ?out|end)|need more time|시간.{0,30}(만료|종료|연장)|자동.{0,10}로그아웃/i.test(e.innerText)).at(-1);
+  const b = m && [...m.querySelectorAll('button,[role=button]')].filter((x) => x.offsetWidth > 0 && /^(ok|continue|continue session|stay signed in|stay logged in|extend|확인|연장|연장하기|시간 연장|로그인 연장|계속|계속하기)$/i.test(x.innerText.trim()));
+  if (!b || b.length !== 1) return 'none';
+  b[0].click(); return 'pressed';
+})()`;
+const press = async (tab, any) => (await callBrowse([["eval", { tab, expression: any ? PRESS_ANY : PRESS_OK }]]))[0]?.some((c) => /pressed/.test(c.text ?? "")) ?? false;
+/** tabs() 가 주는 신청 탭들을 확인한다. 계속 읽히지 않는 탭(닫힘)은 세 번에 한 번만 본다 */
+export function keepAlive(tabs, onPress, { every = 15000, check = press } = {}) {
+  const fails = new Map(); let busy = false, n = 0;
+  const tick = async () => {
+    if (busy) return; busy = true; n++;
+    try {
+      for (const { client, tab, any } of tabs()) {
+        const f = fails.get(tab) ?? 0;
+        if (f >= 8 && n % 3) continue;
+        try { if (await check(tab, any)) onPress(client, tab); fails.delete(tab); }
+        catch (e) { fails.set(tab, f + 1); if (!f) console.error("시간 연장 창 확인 실패:", e.message); }
+      }
+    } finally { busy = false; }
+  };
+  const timer = setInterval(tick, every); timer.unref?.();
+  return { tick, stop: () => clearInterval(timer) };
+}

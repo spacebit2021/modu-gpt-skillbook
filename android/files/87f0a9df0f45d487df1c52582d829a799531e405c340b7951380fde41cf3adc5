@@ -1,0 +1,288 @@
+import http from "node:http";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import Anthropic from "@anthropic-ai/sdk";
+import { loadConfig } from "./config.js";
+import { decide } from "./gate.js";
+import { callExaone } from "./exaone.js";
+import { runClaude } from "./claude.js";
+import { runClaudeCli } from "./claude-cli.js";
+import { askClaudeCode, formatAdvice } from "./advisor.js";
+import { buildRow, makeRecorder } from "./episodes.js";
+
+const MODELS = ["auto", "exaone", "claude"];
+const ALLOWED_CLI = ["opus", "sonnet", "haiku"];   // 구독으로 부를 수 있는 CLI 모델 이름
+const MAX_BODY = 64 * 1024 * 1024;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sendJson(res, status, value, headers = {}) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers });
+  res.end(JSON.stringify(value));
+}
+
+async function readBody(req) {
+  const parts = [];
+  let size = 0;
+  for await (const chunk of req) {
+    if ((size += chunk.length) > MAX_BODY) throw new HttpError(413, "요청이 너무 큽니다");
+    parts.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(parts).toString("utf8"));
+  } catch {
+    throw new HttpError(400, "JSON 형식이 아닙니다");
+  }
+  if (!Array.isArray(body?.messages) || !body.messages.length) throw new HttpError(400, "messages 가 필요합니다");
+  return body;
+}
+
+async function proxyExaone(body, cfg, res, signal, headers, onText = () => {}) {
+  if (!cfg.apiKey) throw new HttpError(401, "EXAONE_API_KEY 가 없습니다. .env 에 넣고 라우터를 다시 켜세요");
+  const up = await callExaone(body, cfg, signal);
+  const out = { ...headers, "content-type": up.headers.get("content-type") ?? "application/json" };
+  for (const h of ["retry-after", "retry-after-ms", "x-request-id"]) if (up.headers.has(h)) out[h] = up.headers.get(h);
+  if (!res.headersSent) res.writeHead(up.status, out);
+  else if (!up.ok) throw new HttpError(up.status, `EXAONE 오류: ${(await up.text()).slice(0, 300)}`);
+  let tail = "";
+  const decoder = new TextDecoder();
+  // 중간에 조용히 멈춘 스트림은 끊고 오류로 알린다 (끝없이 기다리지 않게)
+  const chunks = up.body?.[Symbol.asyncIterator]();
+  while (chunks) {
+    let timer;
+    const idle = new Promise((_, no) => { if (body.stream) timer = setTimeout(() => no(new HttpError(504, `EXAONE 응답이 ${cfg.idleMs / 1000}초 동안 멈춤`)), cfg.idleMs); });
+    let step;
+    try { step = await Promise.race([chunks.next(), idle]); }
+    catch (err) { chunks.return?.().catch(() => {}); throw err; }
+    finally { clearTimeout(timer); }
+    if (step.done) break;
+    res.write(step.value);
+    const text = decoder.decode(step.value, { stream: true });
+    onText(text);
+    tail = (tail + text).slice(-4000);
+  }
+  res.end();
+  const n = (key) => Number(new RegExp(`"${key}"\\s*:\\s*(\\d+)`).exec(tail)?.[1]) || undefined;
+  return { status: up.status, model: cfg.model, usage: { prompt_tokens: n("prompt_tokens"), completion_tokens: n("completion_tokens") } };
+}
+
+/** 구독 방식: Claude 의 조언을 먼저 보여 주고, 같은 응답 안에서 EXAONE 이 조언을 읽고 이어서 일한다. */
+async function proxyAdvised(body, cfg, res, signal, headers) {
+  res.writeHead(200, { ...headers, "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+  const ping = setInterval(() => res.write(": keepalive\n\n"), 10000);
+  let advice;
+  let text;
+  try {
+    advice = await askClaudeCode(body.messages, cfg.claude, signal);
+    text = advice.text;
+  } catch (err) {
+    if (signal.aborted) throw err;
+    text = `(조언을 받지 못했습니다: ${err.message}) EXAONE 이 혼자 계속합니다.`;
+    console.error(`Claude Code 실패: ${err.message}`);
+  } finally {
+    clearInterval(ping);
+  }
+  const delta = { role: "assistant", content: formatAdvice(text) };
+  const chunk = { id: `chatcmpl-${randomUUID()}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: cfg.exaone.model };
+  res.write(`data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
+  const messages = advice
+    ? [...body.messages, { role: "user", content: `<advice from="선임 엔지니어">\n${text}\n</advice>\n이 조언을 참고해 원래 작업을 계속하세요. 조언이 실제 파일과 맞는지 확인하면서 진행하세요.` }]
+    : body.messages;
+  const r = await proxyExaone({ ...body, messages }, cfg.exaone, res, signal, headers);
+  return { ...r, advisor: advice ? { model: advice.model, usage: advice.usage } : { failed: true }, adviceText: advice?.text ?? null, adviceModel: advice?.model };
+}
+
+async function proxyClaude(client, body, cfg, res, signal, headers) {
+  const base = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: cfg.model };
+
+  if (!body.stream) {
+    const message = { role: "assistant", content: "" };
+    const r = await runClaude(client, body, cfg, signal, (d) => {
+      if (d.content) message.content += d.content;
+      if (d.reasoning_content) message.reasoning_content = (message.reasoning_content ?? "") + d.reasoning_content;
+      if (d.tool_calls) message.tool_calls = d.tool_calls.map(({ index, ...c }) => c);
+    });
+    sendJson(res, 200, { ...base, object: "chat.completion", choices: [{ index: 0, message, finish_reason: r.finish }], usage: r.usage }, headers);
+    return { status: 200, ...r };
+  }
+
+  const start = () => {
+    if (!res.headersSent) res.writeHead(200, { ...headers, "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+  };
+  const emit = (value) => {
+    start();
+    res.write(`data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", ...value })}\n\n`);
+  };
+  const ping = setInterval(() => (start(), res.write(": keepalive\n\n")), 10000);
+  try {
+    let first = true;
+    const r = await runClaude(client, body, cfg, signal, (d) => {
+      emit({ choices: [{ index: 0, delta: first ? { role: "assistant", ...d } : d, finish_reason: null }] });
+      first = false;
+    });
+    emit({ choices: [{ index: 0, delta: {}, finish_reason: r.finish }] });
+    emit({ choices: [], usage: r.usage });
+    res.end("data: [DONE]\n\n");
+    return { status: 200, ...r };
+  } finally {
+    clearInterval(ping);
+  }
+}
+
+/** 구독 Claude 가 opencode 의 모델로 한 단계를 답한다. */
+async function proxyClaudeCli(body, cfg, effort, res, signal, headers, onTokens) {
+  const base = { id: `chatcmpl-${randomUUID()}`, created: Math.floor(Date.now() / 1000), model: "claude" };
+  if (!body.stream) {
+    const r = await runClaudeCli(body, cfg, effort, signal, onTokens);
+    const message = { role: "assistant", content: r.text || null, ...(r.tool_calls.length && { tool_calls: r.tool_calls.map(({ index, ...c }) => c) }) };
+    res.writeHead(200, { "content-type": "application/json", ...headers });
+    res.end(JSON.stringify({ ...base, object: "chat.completion", choices: [{ index: 0, message, finish_reason: r.tool_calls.length ? "tool_calls" : "stop" }], usage: r.usage }));
+    return { status: 200, model: r.model, usage: r.usage };
+  }
+  const start = () => res.headersSent || res.writeHead(200, { "content-type": "text/event-stream", ...headers });
+  const ping = setInterval(() => (start(), res.write(": keepalive\n\n")), 10000);
+  try {
+    const r = await runClaudeCli(body, cfg, effort, signal, onTokens);
+    start();
+    const emit = (value) => res.write(`data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", ...value })}\n\n`);
+    emit({ choices: [{ index: 0, delta: { role: "assistant", ...(r.text && { content: r.text }), ...(r.tool_calls.length && { tool_calls: r.tool_calls }) }, finish_reason: null }] });
+    emit({ choices: [{ index: 0, delta: {}, finish_reason: r.tool_calls.length ? "tool_calls" : "stop" }] });
+    emit({ choices: [], usage: r.usage });
+    res.end("data: [DONE]\n\n");
+    return { status: 200, model: r.model, usage: r.usage };
+  } finally {
+    clearInterval(ping);
+  }
+}
+
+function describeError(err) {
+  if (err instanceof HttpError) return { status: err.status, message: err.message };
+  if (err instanceof Anthropic.AuthenticationError) return { status: 401, message: "Claude 인증에 실패했습니다. ANTHROPIC_API_KEY 를 확인하세요" };
+  if (err instanceof Anthropic.RateLimitError) return { status: 429, message: `Claude 사용 한도 초과: ${err.message}` };
+  if (err instanceof Anthropic.APIConnectionError) return { status: 502, message: `Claude 에 연결하지 못했습니다: ${err.message}` };
+  if (err instanceof Anthropic.APIError) return { status: err.status ?? 502, message: `Claude 오류: ${err.message}` };
+  if (err instanceof Anthropic.AnthropicError) return { status: 401, message: `Claude 인증 정보가 없습니다: ${err.message}` };
+  return { status: 502, message: `라우터 오류: ${err.message}${err.cause ? ` (${err.cause.message})` : ""}` };
+}
+
+export function createServer(cfg, client) {
+  const record = makeRecorder(cfg.episodes);
+  // opencode 세션 번호 → { key: 그 사용자의 EXAONE 키, effort, tokens: 지금 받는 답의 조각 수 }. 메모리에만 두고 기록하지 않는다
+  const sessions = new Map();
+  const log = (entry) => {
+    mkdirSync(dirname(cfg.logFile), { recursive: true });
+    appendFileSync(cfg.logFile, JSON.stringify(entry) + "\n");
+  };
+
+  return http.createServer(async (req, res) => {
+    // 이 PC 의 프로그램만 쓰게 한다. 웹페이지가 사용자의 API 키로 요청을 보내는 것을 막는다.
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? "")) return sendJson(res, 403, { error: { message: "허용되지 않은 Host" } });
+    if (req.method === "GET" && req.url === "/health") return sendJson(res, 200, { ok: true });
+    if (req.method === "GET" && req.url === "/v1/models")
+      return sendJson(res, 200, { object: "list", data: MODELS.map((id) => ({ id, object: "model", owned_by: "router" })) });
+    if (req.method === "GET" && req.url.startsWith("/session-tokens/")) {
+      const x = sessions.get(decodeURIComponent(req.url.slice(16)));
+      return sendJson(res, 200, { tokens: x?.tokens ?? 0, answered: x?.answered ?? null });   // answered: 실제로 답한 모델 이름
+    }
+    if (req.method === "POST" && req.url === "/session-key") {
+      // 브리지만 부른다. 브라우저 페이지가 보낸 요청(Origin 있음)은 받지 않는다
+      if (req.headers.origin || !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 403, { error: { message: "허용되지 않은 요청" } });
+      let j;
+      try { let t = ""; for await (const x of req) if ((t += x).length > 4096) throw new Error(); j = JSON.parse(t); } catch { j = null; }
+      if (typeof j?.session !== "string" || !j.session) return sendJson(res, 400, { error: { message: "session 이 필요합니다" } });
+      if (![undefined, "low", "high"].includes(j.effort)) return sendJson(res, 400, { error: { message: "effort 는 low 또는 high" } });
+      if (![undefined, "exaone", "claude"].includes(j.model)) return sendJson(res, 400, { error: { message: "model 은 exaone 또는 claude" } });
+      sessions.delete(j.session);
+      sessions.set(j.session, { key: j.key ? String(j.key) : null, effort: j.effort, model: j.model, cliModel: ALLOWED_CLI.includes(j.cliModel) ? j.cliModel : null, code: j.code === true, tokens: 0 });
+      if (sessions.size > 500) sessions.delete(sessions.keys().next().value);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") return sendJson(res, 404, { error: { message: "없는 경로" } });
+    if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 415, { error: { message: "content-type 은 application/json 이어야 합니다" } });
+
+    const abort = new AbortController();
+    res.on("close", () => abort.abort());
+    const started = Date.now();
+    // 사용자마다 자기 키를 쓴다. 등록된 키가 없으면 .env 의 키를 쓴다
+    const h = req.headers;
+    const session = sessions.get(h["x-session-affinity"] ?? h["x-opencode-session"] ?? h["x-session-id"]);
+    const exaone = { ...cfg.exaone, apiKey: h["x-user-exaone-key"] || session?.key || cfg.exaone.apiKey, effort: session?.effort ?? cfg.exaone.effort, code: session?.code };
+    if (session) session.tokens = 0;
+    // 조각 하나가 토큰 하나쯤이다. 생각하는 동안에도 진행을 보여 주려고 센다
+    const onText = (t) => { if (session) session.tokens += t.split('"delta"').length - 1; };
+    let d;
+    let result;
+    let body;
+    try {
+      body = await readBody(req);
+      if (!MODELS.includes(body.model)) throw new HttpError(404, `모르는 모델: ${body.model}. 사용 가능: ${MODELS.join(", ")}`);
+      d = decide(body.model, body.messages, cfg.gate);
+      
+      const subscription = cfg.claude.via === "subscription";
+      if (subscription && body.model === "claude")
+        throw new HttpError(400, "구독 방식에서는 '자동'을 쓰세요. Claude 만 쓰려면 OpenCode 에서 /connect 로 Claude Agent 를 연결하세요");
+      // 구독 방식은 지시 하나에 정해진 횟수까지만 묻는다.
+      const advise = subscription && d.route === "claude" && body.stream && d.metrics.advices < cfg.claude.maxAdvices;
+      if (subscription && d.route === "claude") d.route = advise ? "advise" : "exaone";
+      // 브리지가 이 세션을 구독 Claude 로 쓰겠다고 등록한 경우. 자기 EXAONE 키를 쓰는 세션은 해당하지 않는다
+      const viaCli = subscription && session?.model === "claude" && !session.key;
+      if (viaCli) Object.assign(d, { route: "claude", reason: "local" });
+      console.log(`${new Date().toLocaleTimeString()}  ${d.route.padEnd(6)}  ${d.reason}`);
+      const headers = { "x-router-route": d.route, "x-router-reason": d.reason };
+      result =
+        viaCli
+          ? await proxyClaudeCli(body, { ...cfg.claude, cliModel: session.cliModel ?? cfg.claude.cliModel }, session.effort ?? cfg.claude.effort, res, abort.signal, headers, (n) => { session.tokens = n; })
+          : d.route === "advise"
+          ? await proxyAdvised(body, { ...cfg, exaone }, res, abort.signal, headers)
+          : d.route === "claude"
+          ? await proxyClaude(client, body, cfg.claude, res, abort.signal, headers)
+          : await proxyExaone(body, exaone, res, abort.signal, headers, onText);
+    } catch (err) {
+      if (abort.signal.aborted) {
+        result = { status: 499 };
+      } else {
+        const e = describeError(err);
+        result = { status: e.status };
+        console.error(`오류 ${e.status}: ${e.message}`);
+        const error = { message: e.message, type: "router_error", code: e.status };
+        if (res.headersSent) res.end(`data: ${JSON.stringify({ error })}\n\n`);
+        else sendJson(res, e.status, { error });
+      }
+    }
+    if (session && result?.status === 200 && result.model) session.answered = result.model;
+    // 대화 내용은 남기지 않는다. 판정 근거와 사용량만 남긴다.
+    if (d) {
+      try {
+        log({ at: new Date().toISOString(), route: d.route, reason: d.reason, ...d.metrics, ms: Date.now() - started, status: result.status, model: result.model, usage: result.usage, advisor: result.advisor });
+        try {
+          record(buildRow({ messages: body.messages, d, adviceText: result.adviceText ?? null, adviceModel: result.adviceModel, status: result.status, ms: Date.now() - started, usage: result.usage }));
+        } catch (err) {
+          console.error(`에피소드 기록 실패: ${err.message}`);
+        }
+      } catch (err) {
+        console.error(`기록 실패: ${err.message}`);
+      }
+    }
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  if (!process.env.ANTHROPIC_API_KEY) delete process.env.ANTHROPIC_API_KEY; // 빈 값이 다른 로그인 방식을 가리지 않게 한다.
+  const cfg = loadConfig();
+  // ROUTER_HOST 를 주면 그 주소에서 듣는다 (VM 안에서 0.0.0.0 으로 띄우면 VM 네트워크로 들어오는 요청을 받는다). 기본은 이 PC 전용 127.0.0.1
+  const host = process.env.ROUTER_HOST || "127.0.0.1";
+  createServer(cfg, new Anthropic()).listen(cfg.port, host, () => {
+    console.log(`라우터 실행 중: http://${host}:${cfg.port}/v1`);
+    console.log(`  기본   ${cfg.exaone.model}${cfg.exaone.apiKey ? "" : "  (EXAONE_API_KEY 없음)"}`);
+    console.log(cfg.claude.via === "subscription" ? `  어려움 Claude 구독 (${cfg.claude.cliModel}, ${cfg.claude.bin})` : `  어려움 ${cfg.claude.model} (API)`);
+  });
+}

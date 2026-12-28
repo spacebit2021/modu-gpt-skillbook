@@ -1,0 +1,13 @@
+// 브리지로 온 요청이 우리 화면에서 왔는가. 이 PC 에서 연 다른 웹사이트도 127.0.0.1 로 요청을 보낼 수 있다: 답은 못 읽어도 질문, 스킬 시작, 스냅샷 덮어쓰기는 일어난다.
+// 브라우저는 다른 출처로 보내는 POST 에 늘 Origin 을 붙이고, 페이지의 스크립트는 이 값을 바꿀 수 없다. 그래서 적힌 Origin 이 우리 것이 아니면 받지 않는다.
+// Origin 이 없는 것은 브라우저가 아닌 프로그램(이 PC 의 스크립트, 앱)이다. 다른 기기의 화면은 페이지 서버(web/lan.mjs)가 확인하고 우리 주소로 바꿔 넘긴다
+const MINE = ["http://127.0.0.1:8080", "http://localhost:8080", "http://127.0.0.1:8790", "http://localhost:8790"];
+const NEAR = /^(127\.0\.0\.1|localhost|10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}):\d+$/;
+/** extra: WCPU_PAGE_ORIGINS 로 더한 주소 */
+export function fromOurSite(req, extra = []) {
+  const { origin: o, host = "", "sec-fetch-site": site } = req.headers;
+  if (o === undefined) return !site || site === "same-origin" || site === "none";
+  return MINE.includes(o) || extra.includes(o) || (o === `http://${host}` && NEAR.test(host));   // 브리지가 준 화면을 LAN 주소로 연 경우. 이름으로 된 주소는 남이 127.0.0.1 로 돌려놓을 수 있어 받지 않는다
+}
+/** 무언가를 바꾸는 요청인가. /vm/pull 은 GET 이지만 기다리던 명령을 꺼내 간다 */
+export const changes = (method, path) => !["GET", "HEAD", "OPTIONS"].includes(method) || path === "/vm/pull";

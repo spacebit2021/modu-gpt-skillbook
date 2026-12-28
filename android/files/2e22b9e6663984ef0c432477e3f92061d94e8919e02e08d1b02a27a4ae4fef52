@@ -1,0 +1,40 @@
+// 스킬 완료 횟수. 스킬 이름과 숫자만 저장하고, 누가 썼는지는 저장하지 않는다.
+import { readFile, writeFile, rename } from "node:fs/promises";
+export function makeCounter(file) {
+  let last = Promise.resolve();
+  const read = async () => {
+    let text;
+    try { text = await readFile(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return {}; throw e; }
+    return JSON.parse(text);
+  };
+  return {
+    read,
+    // 동시에 끝나도 숫자가 빠지지 않게 한 줄로 세워서 쓴다
+    add(skill) {
+      const job = last.then(async () => {
+        const all = await read();
+        all[skill] = (all[skill] ?? 0) + 1;
+        await writeFile(file + ".tmp", JSON.stringify(all) + "\n", "utf8");
+        await rename(file + ".tmp", file);
+        return all[skill];
+      });
+      last = job.catch(() => {});
+      return job;
+    },
+  };
+}
+
+/** 모델의 성공을 센다. 한 실행(st)에서 한 번만: 마지막 화면을 여러 번 읽거나 확인번호를 또 적어도 늘지 않는다 */
+export async function scoreOnce(st, results, skill, model) {
+  if (!st || st.scored) return false;
+  st.scored = true;
+  try { await results.add(`${skill}/${model}/ok`); return true; } catch (e) { st.scored = false; throw e; }
+}
+
+// 이 PC 에서 직접 온 요청인가. 프록시를 거치면 접속 주소가 127.0.0.1 로 보이므로 Host 와 전달 헤더도 본다
+export function isLocal(req) {
+  const h = req.headers;
+  return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress)
+    && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(h.host ?? "")
+    && !Object.keys(h).some((k) => k === "forwarded" || k === "via" || k === "x-real-ip" || k.startsWith("x-forwarded-") || k.startsWith("cf-"));
+}

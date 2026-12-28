@@ -1,0 +1,21 @@
+// 답에 섞인 마크다운 표시(**굵게**, ### 제목, * 목록, `코드`)를 별표 대신 모양으로 보여 준다.
+// 답은 남이 쓴 글을 담을 수 있으므로 HTML 로 넣지 않고 글과 태그 이름으로만 나눈다. ``` 안의 코드는 그대로 둔다
+const INLINE = /`([^`\n]+)`|(?<![A-Za-z0-9_*])\*\*(?=[^\s*])([^\n]*?[^\s*])\*\*(?!\*)/g;
+/** 글 → [태그 이름 또는 null, 글] 목록 */
+export function parts(text) {
+  const out = [], add = (tag, t) => { if (!t) return; const last = out.at(-1); if (!tag && last && !last[0]) last[1] += t; else out.push([tag, t]); };
+  let code = false; const lines = String(text ?? "").split("\n");
+  lines.forEach((line, i) => {
+    const end = i < lines.length - 1 ? "\n" : "", fence = /^\s*```/.test(line);
+    if (fence || code) { if (fence) code = !code; return add(null, line + end); }
+    const h = /^\s{0,3}#{1,6}\s+(.+?)\s*#*$/.exec(line);
+    if (h) { add("strong", h[1].replace(/\*\*/g, "")); return add(null, end); }
+    const s = line.replace(/^(\s*)[*-]\s+(?=\S)/, "$1• "); let at = 0;
+    for (const m of s.matchAll(INLINE)) { add(null, s.slice(at, m.index)); add(m[1] ? "code" : "strong", m[1] ?? m[2]); at = m.index + m[0].length; }
+    add(null, s.slice(at) + end);
+  });
+  return out;
+}
+export function showText(el, text) {
+  el.replaceChildren(...parts(text).map(([tag, t]) => { if (!tag) return document.createTextNode(t); const e = document.createElement(tag); e.textContent = t; return e; }));
+}

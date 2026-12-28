@@ -1,0 +1,36 @@
+// 준비된 한 걸음을 LG 없이 브리지가 직접 실행한다.
+// LG 가 실행할 때와 똑같은 허용 검사(perm.mjs)를 거친다. 하나라도 거절되면 아무것도 누르지 않는다.
+import { callBrowse } from "./peek.mjs";
+import { decide, describe } from "./perm.mjs";
+
+/** 도구 하나. soft: 실패해도 다음으로 넘어간다 */
+export const act = (tool, args, soft = false) => [tool, args, { soft }];
+export const pause = (tab, ms) => act("wait_for", { tab, ms }, true);
+const isWait = ([tool]) => tool === "wait_for";
+
+/**
+ * step.calls 를 차례로 부른다. seen: 방금 읽은 화면, st: 이 신청의 허용 상태.
+ * did: 실제로 눌렀거나 넣었다. begun: 시작은 했는데 끝을 모른다(다시 하기 전에 화면을 새로 읽어야 한다). refused: 허용되지 않아 시작하지 않았다
+ */
+export async function runCalls({ step, seen, st, call = callBrowse, log = () => {} }) {
+  const calls = step?.calls;
+  if (!calls?.some((c) => !isWait(c))) return { did: false, begun: false, why: "직접 실행할 수 없는 걸음" };
+  for (const [tool, input] of calls) {
+    const p = { action: `browse_${tool}`, metadata: { input } }, d = decide(p, st, seen);
+    if (!d.ok) { log(`막음: ${describe(p, seen)} (${d.why})`); return { did: false, begun: false, refused: true, why: d.why }; }
+  }
+  for (const [tool, input] of calls) if (tool !== "wait_for") log(describe({ action: `browse_${tool}`, metadata: { input } }, seen));
+  const ms = 20000 + calls.reduce((n, c) => n + (isWait(c) ? c[1].ms : 4000), 0);
+  try {
+    const out = await call(calls, { ms });
+    const bad = calls.filter((c, i) => !isWait(c) && out[i]?.failed).length, all = calls.filter((c) => !isWait(c)).length;
+    return { did: bad < all, begun: true, bad };
+  } catch (e) {
+    return { did: false, begun: (e.done ?? 0) > 0 || !e.tool, why: e.message };   // 도구가 "안 됐다" 고 답한 첫 오류만 시작하지 않은 것으로 친다
+  }
+}
+
+/** 신청에서 준비된 걸음을 누가 실행했는지로 성공을 적을 이름을 정한다. LG 가 한 번이라도 대신했으면 그 모델 이름이다 */
+export const creditOf = (st, model) => st?.steps?.code && !st.steps.lg ? "code" : model === "code" ? "k-exaone" : model;
+/** 남길 글. LG 가 나중에 이어받아 읽어도 다시 실행하지 않게 적는다 */
+export const noteOf = ({ what, code }) => `[브리지가 직접 실행] ${what}. 이미 처리한 일이다. 아래 코드를 다시 실행하지 마라.\n\n${/tools\.browse\.(fill|select)\(/.test(code) ? code : ""}`.trim();

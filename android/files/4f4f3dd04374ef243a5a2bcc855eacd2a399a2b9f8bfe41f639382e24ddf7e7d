@@ -1,0 +1,46 @@
+import { findClaude } from "./advisor.js";
+
+export function loadConfig(env = process.env) {
+  const int = (name, fallback) => {
+    if (!env[name]) return fallback;
+    const n = Number(env[name]);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`${name} 은(는) 1 이상의 정수여야 합니다: ${env[name]}`);
+    return n;
+  };
+  const oneOf = (name, values) => {
+    const v = env[name] || values[0];
+    if (!values.includes(v)) throw new Error(`${name} 은(는) ${values.join(" 또는 ")} 이어야 합니다: ${v}`);
+    return v;
+  };
+  return {
+    port: int("ROUTER_PORT", 8787),
+    exaone: {
+      baseURL: env.EXAONE_BASE_URL || "https://api.exaone.ai/v1",
+      apiKey: env.EXAONE_API_KEY || "",
+      model: env.EXAONE_MODEL || "k-exaone",
+      startMs: Number(env.EXAONE_START_MS) || 45000,
+      idleMs: Number(env.EXAONE_IDLE_MS) || 60000,
+      effort: env.EXAONE_EFFORT || "high",
+    },
+    claude: {
+      via: oneOf("CLAUDE_VIA", ["api", "subscription"]),
+      bin: findClaude(env),
+      cliModel: env.CLAUDE_CLI_MODEL || "opus",
+      maxAdvices: int("CLAUDE_MAX_ADVICES", 3),
+      timeoutMs: 240000,
+      model: env.CLAUDE_MODEL || "claude-opus-5-6",
+      effort: env.CLAUDE_EFFORT || "high",
+      maxTokens: int("CLAUDE_MAX_TOKENS", 128000),
+    },
+    gate: {
+      verifyFails: int("GATE_VERIFY_FAILS", 2),
+      toolFails: int("GATE_TOOL_FAILS", 3),
+      repeats: int("GATE_REPEATS", 3),
+    },
+    episodes: {
+      enabled: env.EPISODE_LOG === "on",
+      file: env.EPISODE_FILE || "logs/episodes.jsonl",
+    },
+    logFile: env.ROUTER_LOG || "logs/decisions.jsonl",
+  };
+}

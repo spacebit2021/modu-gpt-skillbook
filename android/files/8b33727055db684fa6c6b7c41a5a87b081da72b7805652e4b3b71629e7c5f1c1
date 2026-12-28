@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>모두의 쥐피티 VM 시험</title>
+<style>
+  body { margin: 0; font: 14px/1.4 system-ui, "Malgun Gothic", sans-serif; background: #f4f5f7; color: #222; }
+  header { padding: 10px 16px; background: #1f2430; color: #fff; display: flex; gap: 12px; align-items: center; }
+  header b { font-size: 15px; }
+  #vmstate { color: #9fd; margin-left: auto; }
+  main { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; padding: 12px; height: calc(100vh - 56px); box-sizing: border-box; }
+  section { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px #0002; display: flex; flex-direction: column; min-height: 0; }
+  section h2 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid #eee; }
+  .row { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #eee; }
+  input, textarea { flex: 1; padding: 8px; font: inherit; border: 1px solid #ccc; border-radius: 6px; }
+  textarea { resize: none; height: 56px; }
+  button { padding: 8px 14px; border: 0; border-radius: 6px; background: #3b6fd8; color: #fff; cursor: pointer; font: inherit; }
+  button.gray { background: #777; }
+  button:disabled { background: #aaa; }
+  pre { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; word-break: break-all; font: 13px/1.45 Consolas, monospace; background: #111; color: #ddd; }
+  #chat { flex: 1; overflow: auto; padding: 12px 14px; }
+  .msg { margin-bottom: 12px; white-space: pre-wrap; }
+  .who { font-size: 12px; color: #777; }
+  .you { color: #1a4f9c; }
+  .bot { color: #222; }
+</style>
+</head>
+<body>
+<header>
+  <b>모두의 쥐피티 VM 시험</b>
+  <button id="start">VM 시작</button>
+  <button id="stop" class="gray">VM 끄기</button>
+  <span id="vmstate">꺼짐</span>
+</header>
+<main>
+  <section>
+    <h2>VM 터미널 (입력한 줄은 VM 셸로 들어갑니다)</h2>
+    <pre id="term"></pre>
+    <div class="row">
+      <input id="line" placeholder="예: uname -a  (Enter 로 보냄)" autocomplete="off">
+      <button id="send">보내기</button>
+    </div>
+  </section>
+  <section>
+    <h2>대화창 (opencode, 도구 자동 실행 없음)</h2>
+    <div id="chat"></div>
+    <div class="row">
+      <textarea id="msg" placeholder="질문을 입력 (Ctrl+Enter 로 보냄)"></textarea>
+      <button id="ask">질문</button>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let since = 0, alive = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined
+    ? { method: "POST" }
+    : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/vm/output?since=${since}`);
+    const j = await r.json();
+    if (j.text) { $("term").textContent += j.text; $("term").scrollTop = $("term").scrollHeight; }
+    since = j.next;
+    alive = j.alive;
+    $("vmstate").textContent = alive ? "실행 중" : (j.exit ?? "꺼짐");
+  } catch (e) { $("vmstate").textContent = "서버 연결 끊김"; }
+  setTimeout(poll, 300);
+}
+
+function addMsg(who, text) {
+  const d = document.createElement("div");
+  d.className = "msg";
+  d.innerHTML = `<div class="who ${who === "나" ? "you" : "bot"}">${who}</div>`;
+  d.appendChild(document.createTextNode(text));
+  $("chat").appendChild(d);
+  $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+$("start").onclick = async () => {
+  try { await api("/vm/start"); $("term").textContent = ""; since = 0; } catch (e) { alert(e.message); }
+};
+$("stop").onclick = () => api("/vm/stop").catch((e) => alert(e.message));
+
+async function sendLine() {
+  const v = $("line").value;
+  $("line").value = "";
+  try { await api("/vm/send", { line: v }); } catch (e) { alert(e.message); }
+}
+$("send").onclick = sendLine;
+$("line").addEventListener("keydown", (e) => { if (e.key === "Enter") sendLine(); });
+
+async function ask() {
+  const v = $("msg").value.trim();
+  if (!v) return;
+  $("msg").value = "";
+  addMsg("나", v);
+  $("ask").disabled = true;
+  addMsg("opencode", "생각 중...");
+  try {
+    const j = await api("/chat", { message: v });
+    const nodes = $("chat").querySelectorAll(".msg");
+    nodes[nodes.length - 1].remove();
+    addMsg("opencode", j.text);
+  } catch (e) {
+    addMsg("opencode", "오류: " + e.message);
+  } finally { $("ask").disabled = false; }
+}
+$("ask").onclick = ask;
+$("msg").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ctrlKey) ask(); });
+
+poll();
+</script>
+</body>
+</html>

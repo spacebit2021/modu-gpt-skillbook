@@ -1,0 +1,33 @@
+// 신청 탭의 화면을 설명서에 쓰려고 '값을 뺀 복사본'(HTML)으로 가져온다. 탭의 화면은 바꾸지 않는다.
+import { callBrowse } from "./peek.mjs";
+// 입력값, 고른 항목, 사진은 복사본에서 뺀다. values 는 글 속에 남은 같은 값을 지우는 데만 쓰고 저장하지 않는다
+const COPY = `(() => {
+  const all = (d) => [...d.querySelectorAll('input,select,textarea')], real = all(document), c = document.documentElement.cloneNode(true), copy = all(c), values = [], calm = /security notification|disclaimer|travel promotion|need more time/i;
+  real.forEach((e, i) => { const k = copy[i]; if (!k) return;
+    if (e.tagName === 'SELECT') { const t = e.value ? e.selectedOptions[0]?.text.trim() : ''; if (t) values.push(t); k.replaceChildren(new Option(t ? '■■■■■' : '')); return; }
+    if (/^(checkbox|radio|button|submit|reset|image|file|hidden)$/.test(e.type)) { k.removeAttribute('checked'); if (e.type === 'hidden') k.remove(); return; }
+    if (e.value) values.push(e.value); k.removeAttribute('value'); if (e.tagName === 'TEXTAREA') k.textContent = e.value ? '■■■■■' : ''; else { if (e.type === 'password') k.setAttribute('type', 'text'); if (e.value) k.setAttribute('value', '■■■■■'); } });
+  // 고른 항목은 class 로도 표시된다(mat-radio-checked 등). 건강, 범죄 질문의 답이 그림에 남지 않게 뺀다
+  for (const e of c.querySelectorAll('[class*=checked],[class*=selected],[aria-checked]')) { for (const n of [...e.classList]) if (/(^|[-_])(checked|selected)$/i.test(n)) e.classList.remove(n); e.removeAttribute('aria-checked'); }
+  const live = [...document.querySelectorAll('.modal,dialog,[role=dialog]')], dead = [...c.querySelectorAll('.modal,dialog,[role=dialog]')];
+  live.forEach((e, i) => { const k = dead[i]; if (!k) return; if (!e.offsetWidth) { k.remove(); return; } if (!calm.test(e.innerText)) for (const b of k.querySelectorAll('.modal-body')) b.textContent = '■■■ (개인정보가 있을 수 있어 지웠습니다)'; });
+  for (const p of c.querySelectorAll('.panel-collapse')) { const w = document.createTreeWalker(p, 4); for (let t; (t = w.nextNode());) if (/^\\s*(yes|no)\\s*$/i.test(t.data)) t.data = '■■■'; }   // 검토 화면의 답
+  for (const e of c.querySelectorAll('script,noscript,iframe,object,embed,video,audio,canvas,picture,img,link,meta,base,template')) e.remove();
+  let css = ''; for (const s of document.styleSheets) { try { for (const r of s.cssRules) if (!/^@(font-face|import)/.test(r.cssText)) css += r.cssText + '\\n'; } catch {} }
+  for (const e of c.querySelectorAll('style')) e.remove();
+  const text = JSON.stringify({ html: c.querySelector('body').outerHTML.replace(/<!--[^]*?-->/g, '').replace(/ _ng(content|host)-[\\w-]+(="")?/g, (m) => m), css, values, w: innerWidth, h: innerHeight, y: scrollY });
+  globalThis.__moduCopy = text; return String(text.length);
+})()`;
+const PART = 60000, textOf = (c) => { let t = (c ?? []).filter((x) => x.type === "text").map((x) => x.text).join(""); if (/^"/.test(t)) t = JSON.parse(t); return t; };
+let line = Promise.resolve();   // 두 장을 한꺼번에 뜨면 서로의 복사본을 지운다. 차례로 한다
+export const copySite = (tab) => { const p = line.then(() => copyOne(tab)); line = p.catch(() => {}); return p; };
+async function copyOne(tab) {
+  const size = Number(textOf((await callBrowse([["eval", { tab, expression: COPY }]]))[0])); if (!(size > 0 && size < 4e6)) throw new Error("화면 복사본을 만들지 못했습니다");
+  // 결과가 길면 잘리므로 나눠 읽는다. 특수 글자 때문에 길이가 늘지 않게 encodeURIComponent 를 쓰지 않고 넉넉히 작게 자른다
+  const parts = await callBrowse([...Array(Math.ceil(size / PART)).keys()].map((i) => ["eval", { tab, expression: `__moduCopy.slice(${i * PART}, ${(i + 1) * PART})` }]).concat([["eval", { tab, expression: "delete globalThis.__moduCopy" }]]));
+  return JSON.parse(parts.slice(0, -1).map(textOf).join(""));
+}
+/** 글 속에 값이 그대로 보이는 화면(검토 화면)에서 지울 값. rows: compareReview 의 결과 */
+export const valuesIn = (rows) => rows.filter((r) => !r.question && r.value && !/^(yes|no|0|unknown)$/i.test(r.value)).map((r) => r.value);
+/** 그림으로 찍을 HTML. 보던 위치까지 내린다 */
+export const sitePage = (s) => `<html><head><style>${s.css.replace(/<\/style/gi, "")}\n.fa::before,.glyphicon::before,.material-icons{content:''!important;font-size:0!important}\nhtml{overflow:hidden!important} body{overflow:hidden!important;position:relative!important;top:${-Math.round(s.y)}px}</style></head>${s.html}</html>`;

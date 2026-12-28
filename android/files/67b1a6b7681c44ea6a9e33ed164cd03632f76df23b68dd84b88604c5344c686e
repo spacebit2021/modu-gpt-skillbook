@@ -1,0 +1,34 @@
+[
+  {
+    "skill": "esta",
+    "id": "esta-shot-start-new-individual-application",
+    "title": "누를 곳: Start New Individual Application",
+    "kind": "화면 그림",
+    "file": "shots/esta-shot-start-new-individual-application.svg",
+    "desc": "ESTA 탭에서 직접 누를 \"Start New Individual Application\" 버튼을 표시한 캡처"
+  },
+  {
+    "skill": "esta",
+    "id": "esta-shot-disclaimer",
+    "title": "누를 곳: Disclaimer",
+    "kind": "화면 그림",
+    "file": "shots/esta-shot-disclaimer.svg",
+    "desc": "\"Disclaimer\" 화면에서 읽고 직접 고를 항목을 표시한 캡처"
+  },
+  {
+    "skill": "esta",
+    "id": "esta-shot-the-travel-promotion-act-of-2009",
+    "title": "누를 곳: The Travel Promotion Act of 2009",
+    "kind": "화면 그림",
+    "file": "shots/esta-shot-the-travel-promotion-act-of-2009.svg",
+    "desc": "\"The Travel Promotion Act of 2009\" 화면에서 읽고 직접 고를 항목을 표시한 캡처"
+  },
+  {
+    "skill": "esta",
+    "id": "esta-shot-security-notification",
+    "title": "누를 곳: SECURITY NOTIFICATION",
+    "kind": "화면 그림",
+    "file": "shots/esta-shot-security-notification.svg",
+    "desc": "브라우저에 \"SECURITY NOTIFICATION\" 창이 떴을 때 누를 버튼을 표시한 캡처"
+  }
+]

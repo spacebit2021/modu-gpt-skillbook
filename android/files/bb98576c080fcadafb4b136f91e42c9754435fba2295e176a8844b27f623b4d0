@@ -1,0 +1,96 @@
+// 다른 기기의 VM 안에서 도는 브리지. VM 이 wget 으로 받아 실행한다:  wget -qO- http://192.0.2.1:8791/bridge | CHROME_KEY=... sh
+//   대화창 → (페이지 안의 네트워크) → VM 의 브리지(8790) → VM 의 모두의 쥐피티(4096)
+//   Chrome 은 같은 VM 의 릴레이(guest-relay.mjs)로, 모델은 서버 PC 의 관문(8792 의 /router)으로 간다. /router 는 등록한 세션만 받는다
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import { validKey } from "./userkey.mjs";
+
+export const GUEST_CALLS = 400;   // 키 없는 기기가 하루 명령 한 번으로 부를 수 있는 모델 호출
+const RUN_MS = 60 * 60000;
+
+/** 이름과 내용의 목록을 tar.gz 로 묶는다 */
+export function tarGz(files) {
+  const out = [];
+  for (const [name, data] of files) {
+    if (Buffer.byteLength(name) > 100) throw new Error(`이름이 너무 깁니다: ${name}`);
+    const h = Buffer.alloc(512), oct = (n, at, len) => h.write(n.toString(8).padStart(len - 1, "0") + "\0", at, "latin1");
+    h.write(name, 0, "utf8"); oct(0o644, 100, 8); oct(0, 108, 8); oct(0, 116, 8); oct(data.length, 124, 12); oct(0, 136, 12);
+    h.fill(" ", 148, 156); h.write("0", 156); h.write("ustar\0" + "00", 257, "latin1");
+    h.write(h.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0") + "\0 ", 148, "latin1");
+    out.push(h, data, Buffer.alloc((512 - data.length % 512) % 512));
+  }
+  return gzipSync(Buffer.concat([...out, Buffer.alloc(1024)]));
+}
+/** VM 에 줄 파일인가. 비밀번호, 키, 설정, 기록, 로그는 주지 않는다 */
+export function forGuest(rel) {
+  if (/(^|\/)\.|\.(env|log|tmp|prev)$|\.env\b|\.(test|prev)\.mjs$|(^|\/)(log|esta-log)\.md$/i.test(rel)) return false;
+  return /^(package\.json|opencode\.jsonc|src\/[\w-]+\.js|boot-wcpu\/ui\/[\w-]+\.mjs|boot-wcpu\/web\/lan\.mjs|boot-wcpu\/skillbook\/(skills\.json|lg-mistakes\.md|practice\/.+\.json|shots\/index\.json)|boot-wcpu\/vm-tasks\/.+\.(md|json|txt)|boot-wcpu\/user-skills\/[\w-]+\/[\w-]+\.(json|txt|md))$/.test(rel);
+}
+export async function guestFiles(project) {
+  const out = [], walk = async (rel) => {
+    for (const e of await readdir(join(project, rel), { withFileTypes: true }).catch(() => [])) {
+      const at = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) await walk(at); else if (e.isFile() && forGuest(at)) out.push([at, await readFile(join(project, at))]);
+    }
+  };
+  for (const f of ["package.json", "opencode.jsonc"]) out.push([f, await readFile(join(project, f))]);
+  for (const d of ["src", "boot-wcpu/ui", "boot-wcpu/web", "boot-wcpu/skillbook", "boot-wcpu/vm-tasks", "boot-wcpu/user-skills"]) await walk(d);
+  return out;
+}
+
+// VM 의 릴레이. 서버 PC 의 browse 와 같은 판을 npm 에서 받고, 적힌 해시와 다르면 쓰지 않는다
+export const BROWSE = { version: "0.5.2", sha512: "97a725bcf66d9ac38ee3d09887184f3f8f9338a5a52470bd03059b69f748b6b302e3b4c50af750d0a80afb21fe53fa5dec30b3b85495c226a87ffaf4d668a8cd" };
+/** VM 에서 도는 스크립트. start: startScript(...) 가 만든 것(모두의 쥐피티 서버를 켠다) */
+export function bridgeScript({ start, base = "http://192.0.2.1:8791" }) {
+  return `#!/bin/sh
+# 브리지를 받아 이 모쥐 안에서 실행한다 (ui/guest-bridge.mjs)
+trap 'echo "모쥐 브리지 끝"' EXIT   # 화면은 이 줄을 보고 되었는지 확인한다
+RELAY_PORT="\${RELAY_PORT:-8080}"   # 화면의 포트. 확장이 접속하는 포트와 같아야 한다
+case "$RELAY_PORT" in *[!0-9]*) echo "모쥐: 포트가 올바르지 않습니다"; exit 1;; esac
+export OPENCODE_BROWSER_PORT="$RELAY_PORT" OPENCODE_BROWSER_AUTO_UPDATE=off
+B="$HOME/bridge"; mkdir -p "$B" && cd "$B" || exit 1
+if [ ! -x browse ]; then
+  wget -q -O browse.tgz https://registry.npmjs.org/@opencode/browse-linux-arm64/-/browse-linux-arm64-${BROWSE.version}.tgz || { echo "모쥐: 릴레이를 받지 못했습니다"; exit 1; }
+  echo "${BROWSE.sha512}  browse.tgz" | sha512sum -c - > /dev/null 2>&1 || { rm -f browse.tgz; echo "모쥐: 받은 릴레이가 다릅니다"; exit 1; }
+  tar xzf browse.tgz package/bin/browse && mv package/bin/browse browse && rm -r browse.tgz package || exit 1
+fi
+(
+${start.replace(/^#!.*\n/, "")}
+) || exit 1
+cd "$B"
+# 모두의 쥐피티 는 켜진 뒤 첫 요청에 40초쯤 준비를 한다. 브리지를 켜는 동안 빈 세션으로 미리 시켜 둔다 (모델은 부르지 않는다)
+( A="curl -s -m 120 -H content-type:application/json"; U=http://127.0.0.1:4096/api/session
+  I=$($A -X POST -d '{"title":"warm"}' $U | grep -o 'ses_[A-Za-z0-9]*' | head -n 1); [ -n "$I" ] && $A -X POST -d '{"text":"warm","resume":false}' $U/$I/prompt && $A -X DELETE $U/$I ) > /dev/null 2>&1 < /dev/null &
+wget -q -O bridge.tgz.new ${base}/bridge.tgz || { echo "모쥐: 브리지를 받지 못했습니다"; exit 1; }
+code() { curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8790/settings; }
+if cmp -s bridge.tgz.new bridge.tgz && [ "$(cat port 2>/dev/null)" = "$RELAY_PORT" ] && [ "$(code)" = 200 ]; then echo "모쥐: 브리지가 이미 켜져 있음"; echo "모쥐 브리지 준비 완료"; exit 0; fi
+for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q '[b]oot-wcpu/ui/bridge.mjs' && kill "$(basename $p)"; done
+mv bridge.tgz.new bridge.tgz && tar xzf bridge.tgz || { echo "모쥐: 브리지를 풀지 못했습니다"; exit 1; }
+umask 077; printf '%s' "$RELAY_PORT" > port; rm -f boot-wcpu/ui/opencode-serve.env   # 예전에 넣던 서버 PC 의 비밀번호
+command -v node >/dev/null || { echo "모쥐: node 가 없습니다"; exit 1; }
+node --version > /dev/null 2>&1   # 처음이면 여기서 설치된다
+WCPU_IN_GUEST=1 WCPU_OPENCODE=pc WCPU_GATE=${base} WCPU_LISTEN_HOST=0.0.0.0 BROWSE_CLI="$B/browse" $(command -v setsid) nohup node boot-wcpu/ui/bridge.mjs > bridge.log 2>&1 < /dev/null &
+i=0; while [ $i -lt 60 ]; do sleep 2; [ "$(code)" = 200 ] && break; i=$((i+1)); done
+if [ "$(code)" = 200 ]; then echo "모쥐 브리지 준비 완료"; else echo "모쥐: 브리지가 켜지지 않음. 기록 끝부분:"; tail -n 8 bridge.log; exit 1; fi
+`;
+}
+
+/** VM 의 브리지가 쓸 세션을 라우터에 등록한다. 키가 없으면 그 기기의 하루 무료 명령을 쓴다 */
+export function makeGuestRuns({ known, claim, now = Date.now }) {
+  const runs = new Map(), free = new Map();   // 세션 → { until, who }, 기기 → 남은 무료 호출
+  return {
+    /** 등록해도 되면 라우터에 보낼 내용, 아니면 { error } */
+    admit(who, b) {
+      const sid = String(b?.session ?? ""), key = b?.key ?? null;
+      if (!/^(ses_[A-Za-z0-9]{8,64}|skill-find-[0-9a-f]{16})$/.test(sid) || known(sid) || (runs.has(sid) && runs.get(sid).who !== who)) return { error: "세션 번호가 올바르지 않습니다" };
+      if (key !== null && !validKey(key)) return { error: "키의 모양이 맞지 않습니다" };
+      if (key === null) { if (claim(who)) free.set(who, GUEST_CALLS); if (!(free.get(who) > 0)) return { error: "오늘 무료로 보낼 수 있는 명령 1개를 이미 썼습니다. 맨 위 '모두의 쥐피티' 버튼에 본인 키를 넣으면 계속 쓸 수 있습니다." }; }
+      runs.set(sid, { until: now() + RUN_MS, who, free: key === null }); if (runs.size > 500) runs.delete(runs.keys().next().value);
+      return { body: { session: sid, key, effort: b.effort === "high" ? "high" : "low", model: "exaone", cliModel: null } };
+    },
+    has: (sid) => (runs.get(sid)?.until ?? 0) > now(),
+    /** 모델을 한 번 부른다. 무료 호출이 남지 않았으면 false */
+    spend(sid) { const r = runs.get(sid); if (!r || r.until <= now()) return false; if (!r.free) return true; const n = free.get(r.who) ?? 0; if (n < 1) return false; free.set(r.who, n - 1); return true; },
+  };
+}

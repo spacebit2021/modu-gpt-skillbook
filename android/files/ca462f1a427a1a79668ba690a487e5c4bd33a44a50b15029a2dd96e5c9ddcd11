@@ -1,0 +1,88 @@
+// 실행 동영상: 스킬을 실행하는 동안 바뀐 화면을 모아 두었다가, 끝까지 성공하면 순서대로 이어 붙인다.
+// 모으는 것은 그림이 아니라 '값을 뺀 복사본'(HTML)이다. 저장하기 전에 한 번, 그림으로 찍기 전에 한 번 더 개인정보를 지운다.
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { chrome, findFfmpeg, inTemp, run, scrub } from "./manual.mjs";
+
+export const FPS = 5, MAX = 1500, TILE = 5;   // TILE: 한 번에 찍는 장수. 크롬을 매번 켜지 않아 빠르다
+/** 1초에 몇 장. 틀린 값은 기본값으로 */
+export const fpsOf = (v) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 30 ? Number(v) : FPS;
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const size = (v, lo, hi, or) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || or));
+const CSP = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
+const guard = (t) => /<head[^>]*>/i.test(t) ? t.replace(/<head[^>]*>/i, (m) => m + CSP) : CSP + t;
+
+/** 한 장: 1920×1080. 왼쪽은 대화창, 오른쪽은 사이트 */
+function tile(f) {
+  if (f.png) return `<section><img src="data:image/png;base64,${f.png}"></section>`;
+  const W = f.site ? 940 : 1880, H = 1000;
+  const box = (t, p) => { const k = Math.min(W / p.w, H / p.h); return `<figure style="width:${W}px"><figcaption>${esc(t)}</figcaption><div style="width:${Math.round(p.w * k)}px;height:${Math.round(p.h * k)}px"><iframe sandbox="" scrolling="no" width="${p.w}" height="${p.h}" style="transform:scale(${k})" srcdoc="${esc(guard(p.html))}"></iframe></div></figure>`; };
+  return `<section>${box("모두의 쥐피티 대화창", f.chat)}${f.site ? box(`${f.site.name} 사이트`, f.site) : ""}</section>`;
+}
+const sheet = (list) => `<!DOCTYPE html><html><head>${CSP}<style>body{margin:0}section{width:1920px;height:1080px;box-sizing:border-box;padding:14px 15px;display:flex;gap:10px;background:#e6eaf0;overflow:hidden;justify-content:center;font:700 22px/40px "Malgun Gothic",sans-serif;color:#1c2430}figure{margin:0}figure div{overflow:hidden;border:1px solid #9aa6b5;background:#fff}iframe{border:0;transform-origin:0 0;display:block}section>img{max-width:100%;max-height:100%;margin:auto}</style></head><body>${list.map(tile).join("")}</body></html>`;
+
+/** root: 모으는 폴더(이 PC 에만 두고 git 에 넣지 않는다) */
+export function makeRecorder(root) {
+  let line = Promise.resolve();
+  const queue = (fn) => { const p = line.then(fn, fn); line = p.catch(() => {}); return p; };
+  const seen = new Map();   // 실행 번호 → { n, last }
+  const okId = (x) => { if (!/^[\w-]{1,80}$/.test(x)) throw new Error("모르는 이름"); return x; };
+  const list = async (dir, ext) => (await readdir(dir).catch(() => [])).filter((f) => f.endsWith(ext)).sort();
+  /** 모은 화면으로 그림을 만든다. 다 되면 지난 성공을 바꾼다 */
+  async function render(id, frames) {
+    const good = join(root, okId(id), "good"), next = `${good}.new`;
+    await rm(next, { recursive: true, force: true }); await mkdir(next, { recursive: true });
+    const sheets = []; for (let i = 0; i < frames.length; i += TILE) sheets.push(frames.slice(i, i + TILE));
+    let at = 0;
+    const worker = () => inTemp(async (work) => {
+      for (let i; (i = at++) < sheets.length;) {
+        const s = await Promise.all(sheets[i].map((f) => f())); while (s.length < TILE) s.push(s.at(-1));   // 남는 자리는 마지막 화면으로 채운다
+        const page = join(work, "sheet.html"); await writeFile(page, sheet(s), "utf8");
+        await chrome([`--window-size=1920,${1080 * TILE}`, `--screenshot=${join(next, `${String(i).padStart(4, "0")}.png`)}`], page, work);
+      }
+    });
+    await Promise.all([worker(), worker()]);
+    await writeFile(join(next, "info.json"), JSON.stringify({ frames: frames.length, at: new Date().toISOString() }));
+    await rm(good, { recursive: true, force: true }); await rename(next, good);
+    return frames.length;
+  }
+  return {
+    /** 화면 한 장을 남긴다. 앞 장과 같으면 버린다 */
+    add: (id, sid, f, values = []) => queue(async () => {
+      const dir = join(root, okId(id), okId(sid)), st = seen.get(sid) ?? { n: (await list(dir, ".gz")).length, last: "" }; seen.set(sid, st);
+      if (st.n >= MAX) return false;
+      const part = (p, more = []) => ({ html: scrub(p.html, values, more), w: size(p.w, 400, 1920, 1000), h: size(p.h, 400, 1200, 700) });
+      const one = { chat: part(f.chat), site: f.site ? { ...part(f.site, f.site.values), name: String(f.site.name).slice(0, 60) } : null };
+      const text = JSON.stringify(one), key = createHash("sha1").update(text).digest("hex");
+      if (key === st.last) return false;
+      if (!st.n) for (const old of await readdir(join(root, id)).catch(() => [])) if (!/^good/.test(old) && old !== sid) await rm(join(root, id, old), { recursive: true, force: true });   // 끝내지 못한 지난 실행
+      await mkdir(dir, { recursive: true }); await writeFile(join(dir, `${String(st.n).padStart(5, "0")}.gz`), gzipSync(text));
+      st.last = key; st.n++;
+      return true;
+    }),
+    /** 성공했다: 모은 화면을 그림으로 만들고 복사본은 지운다. 모은 것이 없으면 0 */
+    done: (id, sid, values = []) => queue(async () => {
+      const dir = join(root, okId(id), okId(sid)), files = await list(dir, ".gz"); if (!files.length) return 0;
+      const n = await render(id, files.map((f) => async () => { const o = JSON.parse(gunzipSync(await readFile(join(dir, f)))); for (const p of [o.chat, o.site]) if (p) p.html = scrub(p.html, values); return o; }));
+      await rm(dir, { recursive: true, force: true }); seen.set(sid, { n: MAX, last: "" });   // 끝난 뒤 늦게 온 화면은 받지 않는다
+      return n;
+    }),
+    /** 모은 화면이 없던 실행: 단계별 그림(개인정보를 이미 지운 것)으로 대신한다 */
+    fromShots: (id, files) => queue(() => files.length ? render(id, files.map((f) => async () => ({ png: (await readFile(f)).toString("base64") }))) : 0),
+    has: (id) => existsSync(join(root, okId(id), "good", "info.json")),
+    /** 동영상 파일의 자리. 같은 속도로 만든 것이 있으면 다시 만들지 않는다 */
+    video: (id, fps = FPS) => queue(async () => {
+      const good = join(root, okId(id), "good"), f = fpsOf(fps), out = join(good, `run-${f}.mp4`);
+      if (existsSync(out)) return out;
+      const info = JSON.parse(await readFile(join(good, "info.json"), "utf8").catch(() => { throw new Error("끝까지 성공한 실행이 아직 없습니다"); }));
+      const ff = await findFfmpeg(); if (!ff) throw new Error("동영상을 만드는 ffmpeg 가 이 PC 에 없습니다");
+      const tmp = join(good, "run.tmp.mp4");
+      await run(ff, ["-y", "-loglevel", "error", "-framerate", `${f}/${TILE}`, "-i", join(good, "%04d.png"), "-vf", `untile=1x${TILE},trim=end_frame=${info.frames},fps=30,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", tmp], 180000);
+      await rename(tmp, out);
+      return out;
+    }),
+  };
+}

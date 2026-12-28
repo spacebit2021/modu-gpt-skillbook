@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>스킬북 | 모두의 쥐피티</title>
+<meta name="description" content="모두의 쥐피티 스킬북: ESTA 신청 도우미 등 AI 스킬의 절차, 규칙, 허용 정책을 볼 수 있습니다.">
+<style>
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.5 system-ui, "Malgun Gothic", sans-serif; background: #f4f5f7; color: #222; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 12px 16px; background: #1f2430; color: #fff; }
+  header b { font-size: 15px; }
+  main { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; padding: 12px; flex: 1; min-height: 0; box-sizing: border-box; }
+  aside, section { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px #0002; overflow: auto; }
+  aside { padding: 8px; }
+  .item { padding: 10px; border-radius: 6px; cursor: pointer; margin-bottom: 6px; }
+  .item:hover { background: #eef2fb; }
+  .item.on { background: #dfe8fb; }
+  .item .t { font-weight: 600; }
+  .item .k { font-size: 12px; color: #667; }
+  .item .d { font-size: 12.5px; color: #445; margin-top: 3px; }
+  section { padding: 14px 18px; display: flex; flex-direction: column; min-height: 0; }
+  section h2 { margin: 0 0 4px; font-size: 16px; }
+  section .path { font-size: 12px; color: #667; margin-bottom: 10px; }
+  pre { margin: 0; flex: 1; overflow: auto; background: #111; color: #ddd; padding: 12px 14px; border-radius: 6px; font: 13px/1.45 Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  .item.group { font-weight: 600; }
+  .item.group::after { content: '▸'; float: right; color: #889; }
+  .item.group.open::after { content: '▾'; }
+  .sub { margin: 0 0 6px 14px; border-left: 2px solid #dde; padding-left: 6px; }
+  .item.child { padding: 7px 8px; }
+  #q { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #ccd; border-radius: 6px; font: inherit; }
+  #found { font-size: 12px; padding: 4px 4px 6px; min-height: 18px; }
+  mark { background: #ffe58a; color: #111; }
+  .item[hidden] { display: none; }
+  .run { padding: 5px 12px; border: 0; border-radius: 6px; background: #1d7a46; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+  #act { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; } #act[hidden], #styleBox[hidden], #videoBox[hidden] { display: none; }
+  #act .run { margin: 0 8px 4px 0; padding: 8px 18px; font-weight: 700; } #styleBox { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; } #fps { width: 52px; padding: 4px; font: inherit; } #style { max-width: 100%; min-width: 0; padding: 5px; font: inherit; }
+  .m { font-size: 12px; color: #445; margin-top: 4px; }
+  .note { color: #667; }
+  .tools { margin-left: auto; } .tools button, #exp button { margin-left: 6px; padding: 5px 12px; border: 0; border-radius: 6px; background: #3b6fe0; color: #fff; cursor: pointer; }
+  #snapMsg { margin-left: 8px; font-size: 12px; color: #9fb; }
+  #exp { border: 0; border-radius: 12px; padding: 20px 22px; width: min(460px, 90vw); box-shadow: 0 12px 40px #0005; } #exp::backdrop { background: #0006; }
+  #exp h2 { margin: 0 0 8px; font-size: 17px; } #exp input { width: 70%; padding: 6px; } #exp .btns { text-align: right; }
+  @media (max-width: 720px) { main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header><b>스킬북</b> <span class="note" style="color:#9fb">모쥐 와 모두의 쥐피티가 쓰는 절차와 스크립트</span>  <span class="tools"><button id="make" type="button">스킬 제작 v2</button><button id="export" type="button">내보내기</button><span id="snapMsg" role="status"></span></span></header>
+<dialog id="exp" aria-labelledby="expTitle">
+  <h2 id="expTitle">스킬북 내보내기</h2>
+  <p>저장된 내 스냅샷을 파일로 받아 메일로 보냅니다. 진행 기록은 넣지 않습니다.</p>
+  <label>받는 사람 <input id="mail" type="email"></label>
+  <p class="note">메일 창이 열리면 방금 받은 파일을 첨부한 뒤 직접 보내세요. 브라우저가 첨부까지 해 줄 수는 없습니다.</p>
+  <div class="btns"><button id="expClose" type="button">닫기</button><button id="expFile" type="button">파일만 받기</button><button id="expMail" type="button">파일 받고 메일 쓰기</button></div>
+</dialog>
+<main>
+  <aside><input id="q" type="search" placeholder="스킬 검색 (이름, 설명, 내용)" aria-label="스킬 검색"><div id="found" class="note" role="status"></div><div id="list"></div></aside>
+  <section>
+    <h2 id="title">스킬을 고르세요</h2>
+    <div class="path" id="path"></div>
+    <div id="act" hidden><span id="runBox"></span><label id="styleBox" hidden>스킬 진행 방식 <select id="style" title="칸을 자동으로 채우는 모든 스킬에 함께 적용됩니다"><option value="code">코드로 실행 (기본): 양식 안에서는 모두의 쥐피티 없이 바로 누르고, 막히면 모두의 쥐피티가 이어받음</option><option value="new">모두의 쥐피티가 실행: 브리지가 화면을 읽고 모두의 쥐피티가 한 걸음씩 실행</option><option value="old">옛 방식: 모두의 쥐피티가 화면을 보고 스스로 진행 (느림)</option></select><span id="styleMsg" class="note" role="status"></span></label><span id="videoBox" hidden><label>실행 동영상 1초에 <input id="fps" type="number" min="1" max="30" value="5"> 장</label> <a id="runVideo" target="_blank" rel="noopener">동영상 받기</a> <span id="fpsMsg" class="note" role="status"></span></span></div>
+    <pre id="body">왼쪽에서 스킬을 누르면 원본 파일 내용을 보여줍니다.</pre>
+  </section>
+</main>
+<script>
+const list = document.getElementById("list");
+const title = document.getElementById("title");
+const path = document.getElementById("path");
+const body = document.getElementById("body");
+const itemEls = new Map();
+// 스킬 목록에 브리지가 저장한 화면 그림(shots/)을 붙인다
+async function loadSkills() {
+  const get = (f) => fetch(f, { cache: "no-store" });
+  const skills = await (await get("skills.json")).json();
+  const shots = await get("shots/index.json").then((r) => r.ok ? r.json() : []).catch(() => []);
+  skills.push(...await get("../user-skills/index.json").then((r) => r.ok ? r.json() : []).catch(() => []));   // 내가 만든 스킬
+  for (const s of skills) if (s.children) s.children.push(...shots.filter((x) => x.skill === s.id));
+  skills.find((s) => s.id === "esta")?.children?.push(...await get("code/index.json").then((r) => r.ok ? r.json() : []).catch(() => []));   // 스킬을 움직이는 코드
+  return skills;
+}
+// claude-opus-5-6 → Claude Opus 5.6
+const modelName = (id) => id.split("+").map((m) => m === "k-exaone" ? "모두의 쥐피티 (K-EXAONE)" : m === "code" ? "코드 실행 (모두의 쥐피티 없이)" : m.replace(/^claude-?(\w*)-?(\d+)?-?(\d{1,2})?(-.*)?$/, (_, n, a, b) => ["Claude", n && n[0].toUpperCase() + n.slice(1), a && (b ? `${a}.${b}` : a)].filter(Boolean).join(" "))).join(" + ");
+const isPic = (s) => s.file?.endsWith(".svg");
+// 고른 스킬의 실행 버튼과 진행 방식을 오른쪽 위에 보여 준다. 스킬 안의 문서를 골라도 그대로 둔다
+const canRun = (s) => s.id === "esta" || s.user;
+function showAct(s) {
+  const $$ = (id) => document.getElementById(id);
+  $$("act").hidden = !canRun(s); $$("styleBox").hidden = $$("videoBox").hidden = true; $$("styleMsg").textContent = $$("fpsMsg").textContent = "";
+  $$("runVideo").href = `http://127.0.0.1:8790/manual/run?id=${encodeURIComponent(s.id)}`;
+  $$("runBox").replaceChildren(...canRun(s) ? [runButton(s), ...(s.id === "esta" ? [runButton({ title: "ESTA 연습", id: "practice" }, "▶ ESTA 연습")] : s.practice ? [runButton({ title: `${s.title.replace(/ 스킬$/, "")} 연습`, id: "practice" }, `▶ ${s.title.replace(/ 스킬$/, "")} 연습`)] : [])] : []);
+  if (!canRun(s)) return;
+  // 진행 방식은 이 PC 에서만 읽고 바꿀 수 있다
+  fetch("http://127.0.0.1:8790/settings").then((r) => r.json()).then((j) => { if (j.estaStyle) { $$("style").value = j.estaStyle; $$("styleBox").hidden = false; }
+    if (j.videoFps) { $$("fps").value = j.videoFps; $$("videoBox").hidden = false; } }).catch(() => {});
+}
+document.getElementById("fps").onchange = async (e) => {
+  const say = document.getElementById("fpsMsg"); say.textContent = "저장 중...";
+  try {
+    const r = await fetch("http://127.0.0.1:8790/settings/video-fps", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fps: Number(e.target.value) }) });
+    if (!r.ok) throw new Error((await r.json()).error);
+    say.textContent = "저장했습니다. 받으면 이 속도로 만듭니다.";
+  } catch (x) { say.textContent = x.message; }
+};
+document.getElementById("style").onchange = async (e) => {
+  const say = document.getElementById("styleMsg"); say.textContent = "저장 중...";
+  try {
+    const r = await fetch("http://127.0.0.1:8790/settings/esta-style", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ style: e.target.value }) });
+    if (!r.ok) throw new Error((await r.json()).error);
+    say.textContent = "저장했습니다. 칸을 자동으로 채우는 모든 스킬에 적용됩니다.";
+  } catch (x) { say.textContent = `저장하지 못했습니다: ${x.message}`; }
+};
+// 스킬 자체를 고르면 설명과 들어 있는 문서를 보여 준다
+function selectSkill(s, el) {
+  document.querySelectorAll(".item").forEach((x) => x.classList.remove("on"));
+  el.classList.add("on"); title.textContent = s.title; path.textContent = s.kind; showAct(s);
+  body.textContent = [s.desc, "", ...(s.children ?? []).map((c) => `- ${c.title}: ${c.desc}`)].join("\n");
+}
+function select(s, el) {
+  document.querySelectorAll(".item").forEach((x) => x.classList.remove("on"));
+  el.classList.add("on");
+  title.textContent = s.title;
+  path.textContent = `${s.kind} · ${s.file}`;
+  if (isPic(s)) {
+    const img = document.createElement("img");
+    img.src = s.file; img.alt = s.desc; img.style.maxWidth = "100%";
+    img.onerror = () => { body.textContent = "그림을 읽지 못했습니다"; };
+    body.replaceChildren(img);
+    return;
+  }
+  // 만든 스킬은 제작 화면에서 고친다
+  const mine = /^\.\.\/vm-tasks\/esta\/(rules\.md|order\.txt|tests\.json)$/.test(s.file) ? "esta" : s.file.startsWith("../user-skills/") && s.file.split("/")[2];
+  if (mine) {
+    const a = document.createElement("a"); a.href = `/web/skill-maker.html?id=${encodeURIComponent(mine)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = "제작 화면에서 고치기";
+    path.append(" · ", a);
+  }
+  // 사용 설명서: 그림이 있는 문서라 그대로 보여 주고, 받기 링크를 단다
+  if (/\/?manual\/(esta\/)?index\.html$/.test(s.file)) {
+    const link = (t, h) => { const a = document.createElement("a"); a.href = h; a.target = "_blank"; a.rel = "noopener"; a.textContent = t; path.append(" · ", a); }, id = mine || "esta", f = document.createElement("iframe");
+    link("새 탭으로 보기", s.file); link("PDF 받기", `http://127.0.0.1:8790/manual/pdf?id=${id}`); link("동영상 받기", `http://127.0.0.1:8790/manual/video?id=${id}`);
+    f.src = s.file; f.title = `${s.title} 내용`; f.style.cssText = "width:100%;height:75vh;border:0;background:#fff"; body.replaceChildren(f); return;
+  }
+  body.textContent = "불러오는 중...";
+  fetch(s.file, { cache: "no-store" })
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+    .then((t) => showText(t))
+    .catch((e) => { body.textContent = `파일을 읽지 못했습니다: ${e.message}`; });
+}
+// 검색어가 있으면 본문에서 강조하고 첫 위치로 옮긴다
+function showText(t) {
+  const q = document.getElementById("q").value.trim().toLowerCase(), low = t.toLowerCase();
+  body.replaceChildren();
+  let from = 0, at;
+  while (q && low.length === t.length && (at = low.indexOf(q, from)) >= 0) {
+    const m = document.createElement("mark"); m.textContent = t.slice(at, at + q.length);
+    body.append(t.slice(from, at), m); from = at + q.length;
+  }
+  body.append(t.slice(from));
+  body.querySelector("mark")?.scrollIntoView({ block: "center" });
+}
+// 검색: 이름, 설명, 파일 내용에서 찾는다. 결과가 있는 스킬은 펼치고 나머지는 숨긴다
+const contents = new Map();
+let searchNo = 0;
+async function search(skills) {
+  const q = document.getElementById("q").value.trim().toLowerCase(), no = ++searchNo;
+  const all = skills.flatMap((s) => s.children ?? [s]);
+  if (q) await Promise.all(all.filter((c) => !contents.has(c.id) && !isPic(c)).map(async (c) => {
+    const r = await fetch(c.file, { cache: "no-store" }).catch(() => null);
+    contents.set(c.id, r?.ok ? (await r.text()).toLowerCase() : "");
+  }));
+  if (no !== searchNo) return;   // 그 사이에 검색어가 바뀌었다
+  const has = (x) => `${x.title} ${x.kind} ${x.desc}`.toLowerCase().includes(q);
+  let n = 0;
+  for (const s of skills) {
+    const head = itemEls.get(s.id), self = !q || has(s);
+    if (!s.children) { head.hidden = !(self || contents.get(s.id)?.includes(q)); if (!head.hidden) n++; continue; }
+    const hits = s.children.filter((c) => !q || has(c) || contents.get(c.id)?.includes(q));
+    const show = hits.length ? hits : self ? s.children : [];
+    for (const c of s.children) itemEls.get(c.id).hidden = !show.includes(c);
+    head.hidden = !show.length;
+    if (q) { head.nextSibling.hidden = !show.length; head.classList.toggle("open", !!show.length); }
+    n += show.length;
+  }
+  document.getElementById("found").textContent = q ? (n ? `${n}개 찾음` : "찾은 스킬이 없습니다") : "";
+}
+// 바로 실행: 대화창에 "이름 실행" 이라고 보낸다. 대화창 안의 스킬북이면 그 대화창에서, 새 탭이면 대화창을 열어서
+function runButton(s, text) {
+  const b = document.createElement("button"), name = s.id === "esta" ? "esta" : s.title;
+  b.type = "button"; b.className = "run"; b.textContent = text ?? `▶ ${s.id === "esta" ? "ESTA" : s.title} 실행`;
+  b.onclick = () => {
+    if (window.parent !== window) return window.parent.postMessage({ run: name }, location.origin);
+    localStorage.setItem("skill-run", JSON.stringify({ name, t: Date.now() })); window.open("/web/index.html", "_blank", "noopener");
+  };
+  return b;
+}
+function row(s, cls) {
+  const el = document.createElement("div");
+  el.className = "item " + cls;
+  el.innerHTML = `<div class="t"></div><div class="k"></div><div class="d"></div><div class="m"></div>`;
+  el.querySelector(".t").textContent = s.title;
+  el.querySelector(".k").textContent = s.kind;
+  el.querySelector(".d").textContent = s.desc;
+  itemEls.set(s.id, el);
+  return el;
+}
+loadSkills()
+  .then((skills) => {
+    // path 가 있는 스킬은 "나라별 > 미국" 같은 분류 그룹 안에 넣는다. 분류 그룹도 누르면 펼쳐진다
+    const holders = new Map();
+    const holderOf = (s) => {
+      let box = list, key = "";
+      for (const seg of s.path ?? []) {
+        key += "/" + seg;
+        if (!holders.has(key)) {
+          const g = { id: "path" + key, title: seg, kind: "분류", desc: "" };
+          const head = row(g, "group"), sub = document.createElement("div");
+          sub.className = "sub"; sub.hidden = true;
+          head.onclick = () => { sub.hidden = !sub.hidden; head.classList.toggle("open", !sub.hidden); };
+          box.appendChild(head); box.appendChild(sub); holders.set(key, sub);
+        }
+        box = holders.get(key);
+      }
+      return box;
+    };
+    for (const s of skills) {
+      const box = holderOf(s);
+      if (!s.children) { const el = row(s, ""); el.onclick = () => { showAct(s); select(s, el); }; box.appendChild(el); continue; }
+      // 그룹: 누르면 하위 메뉴가 펼쳐진다
+      const head = row(s, "group");
+      const sub = document.createElement("div");
+      sub.className = "sub"; sub.hidden = true;
+      for (const c of s.children) {
+        const el = row(c, "child");
+        el.onclick = (ev) => { ev.stopPropagation(); showAct(s); select(c, el); };
+        sub.appendChild(el);
+      }
+      head.onclick = () => { sub.hidden = !sub.hidden; head.classList.toggle("open", !sub.hidden); selectSkill(s, head); };
+      box.appendChild(head); box.appendChild(sub);
+    }
+    // 완료 횟수 (브리지가 꺼져 있으면 표시하지 않는다)
+    document.getElementById("q").oninput = () => search(skills);
+    // 완료 횟수는 누구나, 실행 횟수는 이 PC 에서만 받아진다
+    const count = (what) => fetch(`http://127.0.0.1:8790/skills/${what}`).then((r) => r.ok ? r.json() : null).catch(() => null);
+    Promise.all([count("count"), count("runs"), count("results")]).then(([done, run, res]) => {
+      // 모델별 성적: 스킬을 끝까지 마쳤으면 성공, 답이 시간 초과나 오류로 끊기면 실패
+      for (const s of res ? skills : []) {
+        const box = itemEls.get(s.id).querySelector(".m");
+        // 기록된 모델을 정확한 이름으로 모두 보여 준다. 기본 모델인 EXAONE 은 기록이 없어도 적는다
+        const ids = new Set(["k-exaone", ...Object.keys(res).filter((k) => k.startsWith(s.id + "/")).map((k) => k.split("/")[1])]);
+        for (const m of [...ids].sort()) {
+          const ok = res[`${s.id}/${m}/ok`] ?? 0, fail = res[`${s.id}/${m}/fail`] ?? 0, line = document.createElement("div");
+          line.textContent = `${modelName(m)}: ${ok + fail ? `성공 ${ok} · 실패 ${fail}` : "기록 없음"}`;
+          line.title = m;
+          box.append(line);
+        }
+      }
+      for (const s of skills) itemEls.get(s.id).querySelector(".k").textContent = [s.kind, done && `완료 ${done[s.id] ?? 0}회`, run && `실행 ${run[s.id] ?? 0}회 (이 PC에서만 보임)`].filter(Boolean).join(" · ");
+    });
+    // 주소의 #항목 이 있으면 그 항목을 펼쳐서 연다
+    const id = location.hash.slice(1);
+    const hit = [...itemEls.entries()].find(([k]) => k === id);
+    if (hit) {
+      const parent = skills.find((s) => (s.children ?? []).some((c) => c.id === id));
+      if (parent) { const g = itemEls.get(parent.id); g.click(); }
+      hit[1].click();
+    }
+  })
+  .catch((e) => { list.textContent = `목록을 읽지 못했습니다: ${e.message}`; });
+
+// 내 스킬북 스냅샷: 이 브라우저에만 저장된다. 서버나 다른 사람에게 보내지 않는다.
+const SNAP = "skillbook-snapshot";
+const $ = (id) => document.getElementById(id);
+async function takeSnapshot() {
+  const get = async (f) => { const r = await fetch(f, { cache: "no-store" }); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r; };
+  const skills = await loadSkills(), files = {};
+  for (const s of skills) {
+    s.children = (s.children ?? []).filter((c) => c.id !== "esta-log");   // 진행 기록은 개인 기록이라 뺀다
+    for (const c of s.children) files[c.file] = await (await get(c.file)).text();
+  }
+  const snap = { format: "modu-skillbook/1", savedAt: new Date().toISOString(), skills, files };
+  localStorage.setItem(SNAP, JSON.stringify(snap));
+  return snap;
+}
+const saved = () => JSON.parse(localStorage.getItem(SNAP) ?? "null");
+const showSaved = (s) => { $("snapMsg").textContent = s ? `저장: ${new Date(s.savedAt).toLocaleString()}` : ""; };
+const guard = (fn) => async () => { try { await fn(); } catch (e) { $("snapMsg").textContent = `실패: ${e.message}`; } };
+async function downloadSnapshot() {
+  const snap = saved() ?? await takeSnapshot(); showSaved(snap);
+  const a = document.createElement("a"), name = `skillbook-${snap.savedAt.slice(0, 10)}.json`;
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return { name, snap };
+}
+showSaved(saved());
+$("make").onclick = () => window.open("/web/skill-maker.html", "_blank", "noopener");
+$("export").onclick = guard(async () => {
+  $("mail").value ||= localStorage.getItem("skillbook-mail") ?? (await fetch("http://127.0.0.1:8790/settings").then((r) => r.json()).catch(() => ({}))).exportMail ?? "";
+  $("exp").showModal();
+});
+$("expClose").onclick = () => $("exp").close();
+$("expFile").onclick = guard(async () => { await downloadSnapshot(); $("exp").close(); });
+$("expMail").onclick = guard(async () => {
+  if (!$("mail").value || !$("mail").reportValidity()) { $("mail").focus(); return; }
+  localStorage.setItem("skillbook-mail", $("mail").value);
+  const { name, snap } = await downloadSnapshot();
+  const body = `모두의 쥐피티 스킬북입니다.\n포함된 스킬: ${snap.skills.map((s) => s.title).join(", ")}\n\n첨부 파일: ${name}\n`;
+  location.href = `mailto:${encodeURIComponent($("mail").value)}?subject=${encodeURIComponent("모두의 쥐피티 스킬북")}&body=${encodeURIComponent(body)}`;
+  $("exp").close();
+});
+</script>
+</body>
+</html>

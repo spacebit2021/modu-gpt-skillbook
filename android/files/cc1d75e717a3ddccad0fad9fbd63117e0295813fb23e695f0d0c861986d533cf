@@ -1,0 +1,361 @@
+[
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Family Name",
+    "kind": "text",
+    "answer": "HONG",
+    "expect": "HONG",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "First (Given) Name",
+    "kind": "text",
+    "answer": "GILDONG",
+    "expect": "GILDONG",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Passport Number",
+    "kind": "text",
+    "answer": "M00000000",
+    "expect": "M00000000",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Issuing Country",
+    "kind": "select",
+    "options": [
+      "NORTH KOREA (PRK)",
+      "SOUTH KOREA (KOR)",
+      "UNITED STATES (USA)"
+    ],
+    "answer": "대한민국",
+    "expect": "SOUTH KOREA (KOR)",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Country of Citizenship / Nationality",
+    "kind": "select",
+    "options": [
+      "NORTH KOREA (PRK)",
+      "SOUTH KOREA (KOR)",
+      "UNITED STATES (USA)"
+    ],
+    "answer": "대한민국",
+    "expect": "SOUTH KOREA (KOR)",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Issuance Date",
+    "kind": "date",
+    "answer": "2023-05-10",
+    "expect": "2023-05-10",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Expiration Date",
+    "kind": "date",
+    "answer": "2033-05-10",
+    "expect": "2033-05-10",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Date of Birth",
+    "kind": "date",
+    "answer": "1990-03-15",
+    "expect": "1990-03-15",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Sex",
+    "kind": "select",
+    "options": [
+      "Male",
+      "Female"
+    ],
+    "answer": "남성",
+    "expect": "Male",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Personal Identification Number",
+    "kind": "text",
+    "answer": "0",
+    "expect": "0",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "City of Birth",
+    "kind": "text",
+    "answer": "SEOUL",
+    "expect": "SEOUL",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Country of Birth",
+    "kind": "select",
+    "options": [
+      "NORTH KOREA (PRK)",
+      "SOUTH KOREA (KOR)",
+      "UNITED STATES (USA)"
+    ],
+    "answer": "대한민국",
+    "expect": "SOUTH KOREA (KOR)",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "E-mail Address",
+    "kind": "text",
+    "answer": "test@example.com",
+    "expect": "test@example.com",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Are you now, a citizen or national of any other country?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "아니오",
+    "expect": "No",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Have you ever been a citizen or national of any other country?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "아니오",
+    "expect": "No",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Are you a member of the CBP Global Entry Program?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "아니오",
+    "expect": "No",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Are you known by any other names or aliases?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "아니오",
+    "expect": "No",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Have you ever been issued a passport or national identity card for travel by any other country?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "아니오",
+    "expect": "No",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Is your travel to the U.S. occurring in transit to another country?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "아니오",
+    "expect": "No",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Do you have a current or previous employer?",
+    "kind": "radio",
+    "options": [
+      "Yes",
+      "No"
+    ],
+    "answer": "예",
+    "expect": "Yes",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Address Line 1",
+    "kind": "text",
+    "answer": "123 SAMPLE-RO",
+    "expect": "123 SAMPLE-RO",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "City",
+    "kind": "text",
+    "answer": "SEOUL",
+    "expect": "SEOUL",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "State/Province/Region",
+    "kind": "text",
+    "answer": "SEOUL",
+    "expect": "SEOUL",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Country",
+    "kind": "select",
+    "options": [
+      "NORTH KOREA (PRK)",
+      "SOUTH KOREA (KOR)",
+      "UNITED STATES (USA)"
+    ],
+    "answer": "대한민국",
+    "expect": "SOUTH KOREA (KOR)",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Telephone Type",
+    "kind": "select",
+    "options": [
+      "Home",
+      "Work",
+      "Mobile",
+      "Other"
+    ],
+    "answer": "휴대폰",
+    "expect": "Mobile",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Country Code",
+    "kind": "select",
+    "options": [
+      "SOUTH KOREA (KOR) (+82)",
+      "JAPAN (JPN) (+81)"
+    ],
+    "answer": "대한민국",
+    "expect": "SOUTH KOREA (KOR) (+82)",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Phone Number",
+    "kind": "text",
+    "answer": "010-0000-0000",
+    "expect": "01000000000",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "PARENTS 1 Family Name",
+    "kind": "text",
+    "answer": "HONG",
+    "expect": "HONG",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "PARENTS 1 First (Given) Name",
+    "kind": "text",
+    "answer": "PANSEO",
+    "expect": "PANSEO",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "PARENTS 2 Family Name",
+    "kind": "text",
+    "answer": "KIM",
+    "expect": "KIM",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "PARENTS 2 First (Given) Name",
+    "kind": "text",
+    "answer": "CHUNSEOM",
+    "expect": "CHUNSEOM",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Employer Name",
+    "kind": "text",
+    "answer": "SAMPLE COMPANY",
+    "expect": "SAMPLE COMPANY",
+    "why": "시험 값"
+  },
+  {
+    "type": "답",
+    "fill": true,
+    "field": "Job Title",
+    "kind": "text",
+    "answer": "MANAGER",
+    "expect": "MANAGER",
+    "why": "시험 값"
+  }
+]

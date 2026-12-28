@@ -1,0 +1,16 @@
+// 새로 만드는 스킬을 같은 사이트의 기존 스킬(ESTA)과 견주어 빠진 것을 찾는다. 결과는 제작하는 Claude 에게 되먹인다.
+import { cleanTests } from "./vectors.mjs";
+const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+const keyOf = (t) => flat([t.type, t.field, t.button, t.url, t.answer].filter(Boolean).join("|"));
+/** list: 기존 스킬의 확인 목록, tests: 기존 스킬의 테스트 벡터, policy: 기존 스킬의 허용 정책 */
+export function gapsOf(draft, { list, tests, policy }) {
+  const steps = flat((draft.steps ?? []).join("\n")), rules = flat((draft.rules ?? []).join("\n")), has = (text, x) => x["찾을_말"].some((w) => text.includes(flat(w))), out = [];
+  for (const o of policy.apply) if (!draft.sites?.includes(o)) out.push(`클릭과 입력을 할 사이트에 ${o} 가 없음`);
+  for (const o of draft.sites ?? []) if (!policy.apply.includes(o)) out.push(`기존 스킬이 쓰지 않는 사이트 ${o} 에 입력하게 되어 있음`);
+  for (const o of policy.readOnly) if (!draft.read_sites?.includes(o)) out.push(`읽기만 할 사이트에 ${o} 가 없음`);
+  for (const x of list["순서"]) if (!has(steps, x)) out.push(`진행 순서에 "${x["이름"]}" 가 없음 (화면 이름: ${x["찾을_말"].join(" 또는 ")})`);
+  for (const x of list["규칙"]) if (!has(`${rules}\n${steps}`, x)) out.push(`지킬 규칙에 "${x["이름"]}" 가 없음`);
+  const mine = new Set(cleanTests(draft.tests).map(keyOf));
+  for (const t of cleanTests(tests)) if (!mine.has(keyOf(t))) out.push(`테스트 벡터가 없음: ${JSON.stringify(t)}`);
+  return out;
+}

@@ -1,0 +1,50 @@
+// 전체 사용자가 처리한 토큰 합계. 라우터 기록(decisions.jsonl)에서 새로 붙은 부분만 읽어 더한다.
+import { open, readFile, writeFile } from "node:fs/promises";
+
+const num = (v) => (Number.isFinite(v) ? v : 0);
+const dayOf = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);   // 한국 날짜
+export function makeUsage(file, now = Date.now) {
+  let day = { day: "", tokens: 0 };   // 오늘 쓴 토큰 (모든 모델)
+  let at = 0, rest = Buffer.alloc(0), sum, last = Promise.resolve();
+  const reset = () => { day = { day: "", tokens: 0 }; at = 0; rest = Buffer.alloc(0); sum = { input: 0, output: 0, requests: 0, models: {} }; };
+  const add = (model, input, output) => {
+    if (!input && !output) return;
+    sum.input += input; sum.output += output;
+    sum.models[model ?? "기타"] = (sum.models[model ?? "기타"] ?? 0) + input + output;
+  };
+  const line = (l) => {
+    let d; try { d = JSON.parse(l); } catch { return; }
+    sum.requests++;
+    if (/^claude-/.test(d.model ?? "")) sum.lastClaude = d.model;   // 구독 Claude 가 마지막으로 답한 정확한 모델
+    add(d.model, num(d.usage?.prompt_tokens), num(d.usage?.completion_tokens));
+    const t = Date.parse(d.at ?? ""), before = sum.input + sum.output - num(d.usage?.prompt_tokens) - num(d.usage?.completion_tokens);
+    const a = d.advisor?.usage;   // 막혔을 때 물어본 Claude 조언
+    if (a) add(d.advisor.model, num(a.input_tokens) + num(a.cache_creation_input_tokens) + num(a.cache_read_input_tokens), num(a.output_tokens));
+    if (Number.isFinite(t)) { if (dayOf(t) > day.day) day = { day: dayOf(t), tokens: 0 }; if (dayOf(t) === day.day) day.tokens += sum.input + sum.output - before; }
+  };
+  reset();
+  const read = async () => {
+    let f;
+    try { f = await open(file); } catch (e) { if (e.code === "ENOENT") return structuredClone(sum); throw e; }
+    try {
+      const { size } = await f.stat();
+      if (size < at) reset();   // 기록 파일을 새로 만든 경우
+      if (size > at) {
+        const b = Buffer.alloc(size - at), { bytesRead } = await f.read(b, 0, b.length, at);
+        at += bytesRead;
+        const all = Buffer.concat([rest, b.subarray(0, bytesRead)]), end = all.lastIndexOf(10) + 1;
+        rest = all.subarray(end);
+        for (const l of all.subarray(0, end).toString("utf8").split("\n")) if (l.trim()) line(l);
+      }
+    } finally { await f.close(); }
+    return structuredClone(sum);
+  };
+  // 동시에 불려도 같은 줄을 두 번 더하지 않게 한 줄로 세운다
+  const all = () => { const job = last.then(read); last = job.catch(() => {}); return job; };
+  /** 오늘(한국 날짜) 쓴 토큰 수 */
+  all.today = async () => { await all(); const l = await lost(); return (day.day === dayOf(now()) ? day.tokens : 0) + (l.day === dayOf(now()) ? l.tokens : 0); };
+  // 멈추거나 끊긴 답은 라우터 기록에 토큰 수가 없다. 그때까지 받은 만큼(어림)을 따로 적어, 오늘 쓴 수가 다시 줄지 않게 한다
+  let kept = null, saved = Promise.resolve(); const LOST = `${file}.lost.json`, lost = () => kept ??= readFile(LOST, "utf8").then(JSON.parse).then((l) => ({ day: String(l.day), tokens: num(l.tokens) })).catch(() => ({ day: "", tokens: 0 }));
+  all.lost = async (n) => { if (!(num(n) > 0)) return; const l = await lost(), d = dayOf(now()); if (l.day !== d) { l.day = d; l.tokens = 0; } l.tokens += n; await (saved = saved.then(() => writeFile(LOST, JSON.stringify(l))).catch(() => {})); };
+  return all;
+}

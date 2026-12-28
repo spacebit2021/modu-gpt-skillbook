@@ -1,0 +1,21 @@
+// "버그 고치기" 의 적용: 파일을 바꾸고 브리지를 다시 켠다. 켜지지 않으면 바꾸기 전으로 되돌려 다시 켠다.
+// 브리지가 꺼지므로 따로 도는 프로그램이다. 이 파일은 버그 고치기가 고칠 수 없다.
+import { spawn } from "node:child_process";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+const p = JSON.parse(await readFile(process.argv[2], "utf8")), zz = (ms) => new Promise((r) => setTimeout(r, ms)), up = () => fetch(p.url, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
+const put = async (from) => { for (const f of p.files) { if (existsSync(join(from, f))) { await mkdir(dirname(join(p.root, f)), { recursive: true }); await cp(join(from, f), join(p.root, f)); } else await rm(join(p.root, f), { force: true }); } };
+async function boot() {
+  const c = spawn(p.start[0], p.start.slice(1), { cwd: p.root, stdio: "ignore", windowsHide: true });   // detached 로 띄우면 PowerShell 이 콘솔이 없어 바로 꺼진다
+  c.on("error", () => {}); c.unref();
+  for (let i = 0; i < (p.wait ?? 45); i++) { await zz(1000); if (await up()) { await zz(1500); if (await up()) return true; } }
+  return false;
+}
+await zz(1200);   // 브리지가 답을 보낼 틈
+let ok = false, why = "";
+try { process.kill(p.pid); } catch {}
+for (let i = 0; i < 20 && await up(); i++) await zz(300);
+try { await put(p.from); ok = await boot(); if (!ok) why = "고친 코드로 브리지가 켜지지 않아 바꾸기 전으로 되돌렸습니다"; } catch (e) { why = `파일을 바꾸지 못해 되돌렸습니다: ${String(e.message).slice(0, 150)}`; }
+if (!ok) { await put(p.back).catch((e) => { why = `되돌리지 못했습니다: ${String(e.message).slice(0, 150)}`; }); if (!(await boot())) why += ". 브리지가 꺼져 있으니 '모두의 쥐피티 시작' 을 실행해 주세요"; }
+await writeFile(p.result, JSON.stringify({ ok, why }), "utf8");

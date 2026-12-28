@@ -1,0 +1,22 @@
+#!/bin/sh
+# 단계 러너: run.sh <단계파일> [상태파일]
+# 한 줄씩 실행한다. 성공한 단계는 상태파일에 "번호 OK"로 남고, 다음 실행에서 건너뛴다.
+# 실패하면 그 단계에서 멈춘다. 단계 파일을 고친 뒤 같은 명령으로 다시 돌리면 실패한 곳부터 이어간다.
+STEPS=$1
+STATE=${2:-$1.state}
+[ -f "$STEPS" ] || { echo "no steps file: $STEPS"; exit 2; }
+touch "$STATE"
+n=0
+while IFS= read -r line; do
+  n=$((n+1))
+  case "$line" in ''|'#'*) continue ;; esac
+  if grep -q "^$n OK\$" "$STATE"; then echo "skip $n"; continue; fi
+  out=$(sh -c "$line" 2>&1); rc=$?
+  [ -n "$out" ] && echo "$out" | sed 's/^/    /'
+  if [ $rc -eq 0 ]; then
+    echo "$n OK" >> "$STATE"; echo "step $n OK"
+  else
+    echo "$n FAIL $rc" >> "$STATE"; echo "step $n FAIL (exit $rc): $line"; exit 1
+  fi
+done < "$STEPS"
+echo "DONE"

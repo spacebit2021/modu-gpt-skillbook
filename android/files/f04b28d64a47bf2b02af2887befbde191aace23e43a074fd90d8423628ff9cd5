@@ -1,0 +1,11 @@
+// 다른 탭이나 앱을 보는 사이 답이 끝났는지 본다. 휴대폰 앱은 이것을 듣고 알림을 띄운다 (app/node/main.mjs). PC 의 알림은 화면(index.html)이 직접 띄운다
+export function makeAway({ tell, max = 50 }) {
+  const gone = new Set(), told = new Set();
+  return {
+    /** 화면이 뒤로 갔거나(true) 돌아왔다(false) */
+    set(id, away) { if (!id) return; if (away) { gone.delete(id); gone.add(id); if (gone.size > max) gone.delete(gone.values().next().value); } else { gone.delete(id); if (told.delete(id)) tell(null); } },
+    is: (id) => gone.has(id),
+    /** 답이 끝났다. 화면이 스스로 이어 가는 중간 답이면 알리지 않는다 */
+    done(id, j) { if (!gone.has(id) || j.need_vm || j.need_search || j.help || (j.prep && !j.dialog)) return; told.add(id); tell(j.dialog || j.fields?.length ? "ask" : "done"); },
+  };
+}

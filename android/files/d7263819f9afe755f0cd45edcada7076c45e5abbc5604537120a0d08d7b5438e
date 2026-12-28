@@ -1,0 +1,683 @@
+{
+ "설명": "ESTA 연습 사이트의 화면. 칸 이름과 종류, 보기만 있고 적은 값은 없다. 진짜 ESTA 를 끝까지 마치면 그때 본 화면으로 skillbook/practice/esta/pages.json 이 새로 만들어진다.",
+ "made": null,
+ "windows": [],
+ "pages": [
+  {
+   "path": "/applicantInfo",
+   "heading": "ENTER APPLICANT INFORMATION",
+   "items": [
+    {
+     "kind": "text",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "applicantLastName",
+     "label": "Family Name",
+     "required": true,
+     "max": 45,
+     "pattern": "^(?!\\s*$)[a-zA-Z '\\-,‘‛’′‵—–]*"
+    },
+    {
+     "kind": "text",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "applicantFirstName",
+     "label": "First (Given) Name",
+     "required": true,
+     "max": 45,
+     "pattern": "^(?!\\s*$)[a-zA-Z '\\-,‘‛’′‵—–]*"
+    },
+    {
+     "kind": "text",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "passportNum",
+     "label": "Passport Number",
+     "required": true,
+     "max": 10,
+     "pattern": "^(?!\\s*$)[\\x20-\\x7E\\t\\r\\n\\v\\f]*"
+    },
+    {
+     "kind": "select",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "issueCountry",
+     "label": "Issuing Country",
+     "required": true,
+     "options": ["ANDORRA (AND)", "AUSTRALIA (AUS)", "AUSTRIA (AUT)", "BELGIUM (BEL)", "BRUNEI (BRN)", "CHILE (CHL)", "CROATIA (HRV)", "CZECH REPUBLIC (CZE)", "DENMARK (DNK)", "ESTONIA (EST)", "FINLAND (FIN)", "FRANCE (FRA)", "GERMANY (DEU)", "GREECE (GRC)", "HUNGARY (HUN)", "ICELAND (ISL)", "IRELAND (IRL)", "ISRAEL (ISR)", "ITALY (ITA)", "JAPAN (JPN)", "LATVIA (LVA)", "LIECHTENSTEIN (LIE)", "LITHUANIA (LTU)", "LUXEMBOURG (LUX)", "MALTA (MLT)", "MONACO (MCO)", "NETHERLANDS (NLD)", "NEW ZEALAND (NZL)", "NORWAY (NOR)", "POLAND (POL)", "PORTUGAL (PRT)", "QATAR (QAT)", "SAN MARINO (SMR)", "SINGAPORE (SGP)", "SLOVAKIA (SVK)", "SLOVENIA (SVN)", "SOUTH KOREA (KOR)", "SPAIN (ESP)", "SWEDEN (SWE)", "SWITZERLAND (CHE)", "TAIWAN (TWN)", "UK - BRITISH CITIZEN (GBR)", "UK - BRITISH DTC (GBD)", "UK - BRITISH NATIONAL (O) (GBN)", "UK - BRITISH OVERSEAS (GBO)", "UK - BRITISH SUBJECT (GBS)", "UK - PROTECTED PERSON (GBP)"]
+    },
+    {
+     "kind": "date",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "issueDate",
+     "label": "Issuance Date",
+     "required": true,
+     "options": {
+      "day": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"],
+      "month": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+      "year": ["2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015"]
+     }
+    },
+    {
+     "kind": "date",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "expDate",
+     "label": "Expiration Date",
+     "required": true,
+     "options": {
+      "day": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"],
+      "month": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+      "year": ["2037", "2036", "2035", "2034", "2033", "2032", "2031", "2030", "2029", "2028", "2027", "2026"]
+     }
+    },
+    {
+     "kind": "select",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "citizenshipCountry",
+     "label": "Country of Citizenship / Nationality",
+     "required": true,
+     "options": ["ANDORRA (AND)", "AUSTRALIA (AUS)", "AUSTRIA (AUT)", "BELGIUM (BEL)", "BRUNEI (BRN)", "CHILE (CHL)", "CROATIA (HRV)", "CZECH REPUBLIC (CZE)", "DENMARK (DNK)", "ESTONIA (EST)", "FINLAND (FIN)", "FRANCE (FRA)", "GERMANY (DEU)", "GREECE (GRC)", "HUNGARY (HUN)", "ICELAND (ISL)", "IRELAND (IRL)", "ISRAEL (ISR)", "ITALY (ITA)", "JAPAN (JPN)", "LATVIA (LVA)", "LIECHTENSTEIN (LIE)", "LITHUANIA (LTU)", "LUXEMBOURG (LUX)", "MALTA (MLT)", "MONACO (MCO)", "NETHERLANDS (NLD)", "NEW ZEALAND (NZL)", "NORWAY (NOR)", "POLAND (POL)", "PORTUGAL (PRT)", "QATAR (QAT)", "SAN MARINO (SMR)", "SINGAPORE (SGP)", "SLOVAKIA (SVK)", "SLOVENIA (SVN)", "SOUTH KOREA (KOR)", "SPAIN (ESP)", "SWEDEN (SWE)", "SWITZERLAND (CHE)", "TAIWAN (TWN)", "UK - BRITISH CITIZEN (GBR)", "UK - BRITISH DTC (GBD)", "UK - BRITISH NATIONAL (O) (GBN)", "UK - BRITISH OVERSEAS (GBO)", "UK - BRITISH SUBJECT (GBS)", "UK - PROTECTED PERSON (GBP)"]
+    },
+    {
+     "kind": "text",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "natIdNum",
+     "label": "National Identification Number",
+     "required": true,
+     "max": 14,
+     "pattern": "^(?!\\s*$)[0-9a-zA-Z]*"
+    },
+    {
+     "kind": "text",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "personalIdNum",
+     "label": "Personal Identification Number",
+     "required": false,
+     "disabled": true,
+     "max": 10
+    },
+    {
+     "kind": "select",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "gender",
+     "label": "Sex",
+     "required": true,
+     "options": ["Male", "Female"]
+    },
+    {
+     "kind": "date",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "birthday",
+     "label": "Date of Birth",
+     "required": true,
+     "options": {
+      "day": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"],
+      "month": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+      "year": ["2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010", "2009", "2008", "2007", "2006", "2005", "2004", "2003", "2002", "2001", "2000", "1999", "1998", "1997", "1996", "1995", "1994", "1993", "1992", "1991", "1990", "1989", "1988", "1987", "1986", "1985", "1984", "1983", "1982", "1981", "1980", "1979", "1978", "1977", "1976", "1975", "1974", "1973", "1972", "1971", "1970", "1969", "1968", "1967", "1966", "1965", "1964", "1963", "1962", "1961", "1960", "1959", "1958", "1957", "1956", "1955", "1954", "1953", "1952", "1951", "1950", "1949", "1948", "1947", "1946", "1945", "1944", "1943", "1942", "1941", "1940", "1939", "1938", "1937", "1936", "1935", "1934", "1933", "1932", "1931", "1930", "1929", "1928", "1927", "1926", "1925", "1924", "1923", "1922", "1921", "1920", "1919", "1918", "1917", "1916", "1915", "1914", "1913", "1912", "1911", "1910", "1909", "1908", "1907", "1906", "1905", "1904", "1903", "1902", "1901", "1900"]
+     }
+    },
+    {
+     "kind": "text",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "birthCity",
+     "label": "City of Birth",
+     "required": true,
+     "max": 70,
+     "pattern": "^(?!\\s*$)[a-zA-Z0-9 '\\-,/:;.‘‛’′‵—–]*"
+    },
+    {
+     "kind": "select",
+     "section": "APPLICANT / PASSPORT INFORMATION",
+     "id": "birthCountry",
+     "label": "Country of Birth",
+     "required": true,
+     "options": ["AFGHANISTAN (AFG)", "ALAND ISLANDS (ALA)", "ALBANIA (ALB)", "ALGERIA (DZA)", "AMERICAN SAMOA (ASM)", "ANDORRA (AND)", "ANGOLA (AGO)", "ANGUILLA (AIA)", "ANTARCTICA (ATA)", "ANTIGUA AND BARBUDA (ATG)", "ARGENTINA (ARG)", "ARMENIA (ARM)", "ARUBA (ABW)", "AUSTRALIA (AUS)", "AUSTRIA (AUT)", "AZERBAIJAN (AZE)", "BAHAMAS (BHS)", "BAHRAIN (BHR)", "BANGLADESH (BGD)", "BARBADOS (BRB)", "BELARUS (BLR)", "BELGIUM (BEL)", "BELIZE (BLZ)", "BENIN (BEN)", "BERMUDA (BMU)", "BHUTAN (BTN)", "BOLIVIA (BOL)", "BONAIRE, SINT EUSTATIUS AND SABA (BES)", "BOSNIA AND HERZEGOVINA (BIH)", "BOTSWANA (BWA)", "BOUVET ISLAND (BVT)", "BRAZIL (BRA)", "BRITISH INDIAN OCEAN TERRITORY (IOT)", "BRUNEI (BRN)", "BULGARIA (BGR)", "BURKINA FASO (BFA)", "BURMA (BUR)", "BURUNDI (BDI)", "CAMBODIA (KHM)", "CAMEROON (CMR)", "CANADA (CAN)", "CANTON AND ENDERBURY ISLANDS (CTE)", "CAPE VERDE (CPV)", "CAYMAN ISLANDS (CYM)", "CENTRAL AFRICAN REPUBLIC (CAF)", "CHAD (TCD)", "CHILE (CHL)", "CHINA (CHN)", "CHRISTMAS ISLAND (CXR)", "COCOS (KEELING) ISLANDS (CCK)", "COLOMBIA (COL)", "COMOROS (COM)", "CONGO, DEMOCRATIC REPUBLIC OF (COD)", "CONGO, REPUBLIC OF (COG)", "COOK ISLANDS (COK)", "COSTA RICA (CRI)", "COTE D'IVOIRE (CIV)", "CROATIA (HRV)", "CUBA (CUB)", "CURACAO (CUW)", "CYPRUS (CYP)", "CZECH REPUBLIC (CZE)", "DEMOCRATIC YEMEN (YMD)", "DENMARK (DNK)", "DJIBOUTI (DJI)", "DOMINICA (DMA)", "DOMINICAN REPUBLIC (DOM)", "DRONNING MAUD LAND (DML)", "EAST TIMOR (TMP)", "ECUADOR (ECU)", "EGYPT (EGY)", "EL SALVADOR (SLV)", "EQUATORIAL GUINEA (GNQ)", "ERITREA (ERI)", "ESTONIA (EST)", "ETHIOPIA (ETH)", "FALKLAND ISLANDS (FLK)", "FAROE ISLANDS (FRO)", "FIJI (FJI)", "FINLAND (FIN)", "FRANCE (FRA)", "FRANCE METROPOLITAN (FXX)", "FRENCH GUIANA (GUF)", "FRENCH POLYNESIA (PYF)", "FRENCH SOUTHERN TERRITORIES (ATF)", "GABON (GAB)", "GAMBIA (GMB)", "GEORGIA (GEO)", "GERMANY (DEU)", "GHANA (GHA)", "GIBRALTAR (GIB)", "GREECE (GRC)", "GREENLAND (GRL)", "GRENADA (GRD)", "GUADELOUPE (GLP)", "GUAM (GUM)", "GUATEMALA (GTM)", "GUERNSEY (GGY)", "GUINEA (GIN)", "GUINEA-BISSAU (GNB)", "GUYANA (GUY)", "HAITI (HTI)", "HEARD AND MC DONALD ISLANDS (HMD)", "HONDURAS (HND)", "HONG KONG (HKG)", "HUNGARY (HUN)", "ICELAND (ISL)", "INDIA (IND)", "INDONESIA (IDN)", "IRAN (IRN)", "IRAQ (IRQ)", "IRELAND (IRL)", "ISLE OF MAN (IMN)", "ISRAEL (ISR)", "ITALY (ITA)", "JAMAICA (JAM)", "JAPAN (JPN)", "JERSEY (JEY)", "JOHNSTON ISLAND (JTN)", "JORDAN (JOR)", "KAZAKHSTAN (KAZ)", "KENYA (KEN)", "KIRIBATI (KIR)", "KOSOVO (KVV)", "KUWAIT (KWT)", "KYRGYZSTAN (KGZ)", "LAOS (LAO)", "LATVIA (LVA)", "LEBANON (LBN)", "LESOTHO (LSO)", "LIBERIA (LBR)", "LIBYA (LBY)", "LIECHTENSTEIN (LIE)", "LITHUANIA (LTU)", "LUXEMBOURG (LUX)", "MACAU (MAC)", "MACEDONIA (MKD)", "MADAGASCAR (MDG)", "MALAWI (MWI)", "MALAYSIA (MYS)", "MALDIVES (MDV)", "MALI (MLI)", "MALTA (MLT)", "MARSHALL ISLANDS (MHL)", "MARTINIQUE (MTQ)", "MAURITANIA (MRT)", "MAURITIUS (MUS)", "MAYOTTE (MYT)", "MEXICO (MEX)", "MICRONESIA - FEDERATED STATES OF (FSM)", "MIDWAY ISLANDS (MID)", "MOLDOVA (MDA)", "MONACO (MCO)", "MONGOLIA (MNG)", "MONTENEGRO (MNE)", "MONTSERRAT (MSR)", "MOROCCO (MAR)", "MOZAMBIQUE (MOZ)", "MYANMAR (MMR)", "NAMIBIA (NAM)", "NAURU (NRU)", "NEPAL (NPL)", "NETHERLANDS (NLD)", "NETHERLANDS ANTILLES (ANT)", "NEUTRAL ZONE (NTZ)", "NEW CALEDONIA (NCL)", "NEW ZEALAND (NZL)", "NICARAGUA (NIC)", "NIGER (NER)", "NIGERIA (NGA)", "NIUE (NIU)", "NORFOLK ISLAND (NFK)", "NORTH KOREA (PRK)", "NORTHERN MARIANA ISLANDS (MNP)", "NORWAY (NOR)", "OMAN (OMN)", "PAKISTAN (PAK)", "PALAU (PLW)", "PALESTINIAN TERRITORIES (PSE)", "PANAMA (PAN)", "PAPUA NEW GUINEA (PNG)", "PARAGUAY (PRY)", "PERU (PER)", "PHILIPPINES (PHL)", "PITCAIRN ISLANDS (PCN)", "POLAND (POL)", "PORTUGAL (PRT)", "PUERTO RICO (PRI)", "QATAR (QAT)", "REUNION (REU)", "ROMANIA (ROM)", "RUSSIA (RUS)", "RWANDA (RWA)", "SAINT BARTHELEMY (BLM)", "SAINT KITTS AND NEVIS (KNA)", "SAINT LUCIA (LCA)", "SAINT MARTIN (FRENCH PART) (MAF)", "SAINT VINCENT AND THE GRENADINES (VCT)", "SAMOA (WSM)", "SAN MARINO (SMR)", "SAO TOME AND PRINCIPE (STP)", "SAUDI ARABIA (SAU)", "SENEGAL (SEN)", "SERBIA (SRB)", "SERBIA AND MONTENEGRO (SCG)", "SEYCHELLES (SYC)", "SIERRA LEONE (SLE)", "SINGAPORE (SGP)", "SINT MAARTEN (DUTCH PART) (SXM)", "SLOVAKIA (SVK)", "SLOVENIA (SVN)", "SOLOMON ISLANDS (SLB)", "SOMALIA (SOM)", "SOUTH AFRICA (ZAF)", "SOUTH GEORGIA AND THE SOUTH SANDWICH ISLANDS (SGS)", "SOUTH KOREA (KOR)", "SOUTH SUDAN (SSD)", "SPAIN (ESP)", "SRI LANKA (LKA)", "ST. HELENA (SHN)", "ST. PIERRE AND MIQUELON (SPM)", "SUDAN (SDN)", "SURINAME (SUR)", "SVALBARD AND JAN MAYEN ISLANDS (SJM)", "SWAZILAND (SWZ)", "SWEDEN (SWE)", "SWITZERLAND (CHE)", "SYRIA (SYR)", "TAIWAN (TWN)", "TAJIKISTAN (TJK)", "TANZANIA (TZA)", "THAILAND (THA)", "TIMOR-LESTE (TLS)", "TOGO (TGO)", "TOKELAU (TKL)", "TONGA (TON)", "TRINIDAD AND TOBAGO (TTO)", "TUNISIA (TUN)", "TURKEY (TUR)", "TURKMENISTAN (TKM)", "TURKS AND CAICOS ISLANDS (TCA)", "TUVALU (TUV)", "UGANDA (UGA)", "UKRAINE (UKR)", "UNITED ARAB EMIRATES (ARE)", "UNITED KINGDOM (GBR)", "UNITED STATES (USA)", "UNITED STATES MINOR OUTLYING ISLANDS (UMI)", "URUGUAY (URY)", "UZBEKISTAN (UZB)", "VANUATU (VUT)", "VATICAN CITY STATE (HOLY SEE) (VAT)", "VENEZUELA (VEN)", "VIETNAM (VNM)", "VIRGIN ISLANDS (BRITISH) (VGB)", "VIRGIN ISLANDS (U.S.) (VIR)", "WAKE ISLAND (WAK)", "WALLIS AND FUTUNA ISLANDS (WLF)", "WESTERN SAHARA (ESH)", "YEMEN (YEM)", "ZAIRE (ZAR)", "ZAMBIA (ZMB)", "ZIMBABWE (ZWE)"]
+    },
+    {
+     "kind": "radio",
+     "section": "OTHER CITIZENSHIP/NATIONALITY",
+     "id": "otherCitizenshipRadios",
+     "label": "Are you now, a citizen or national of any other country?",
+     "required": true,
+     "options": ["Yes", "No"],
+     "must": true
+    },
+    {
+     "kind": "radio",
+     "section": "OTHER CITIZENSHIP/NATIONALITY",
+     "id": "pastCitizenshipRadios",
+     "label": "Have you ever been a citizen or national of any other country?",
+     "required": true,
+     "options": ["Yes", "No"],
+     "must": true
+    },
+    {
+     "kind": "text",
+     "section": "OTHER CITIZENSHIP/NATIONALITY",
+     "id": "contactEmail",
+     "label": "E-mail Address",
+     "required": true,
+     "max": 100,
+     "pattern": "[A-Za-z0-9.\\-_%!#$*/?|^~`'{}&+=‘‛’′‵—–]+@[A-Za-z0-9.\\-—–]+\\.[A-Za-z]+\\s*"
+    },
+    {
+     "kind": "text",
+     "section": "OTHER CITIZENSHIP/NATIONALITY",
+     "id": "contactEmailConfirm",
+     "label": "Confirm E-mail Address",
+     "required": true,
+     "max": 100,
+     "pattern": "[A-Za-z0-9.\\-_%!#$*/?|^~`'{}&+=‘‛’′‵—–]+@[A-Za-z0-9.\\-—–]+\\.[A-Za-z]+\\s*"
+    }
+   ]
+  },
+  {
+   "path": "/personalInfo",
+   "heading": "ENTER PERSONAL INFORMATION",
+   "items": [
+    {
+     "kind": "radio",
+     "section": "GE/NEXUS/SENTRI MEMBERSHIP",
+     "id": "hasGeMembershipRadios",
+     "label": "Are you a member of the CBP Global Entry/NEXUS/SENTRI Program?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "GE/NEXUS/SENTRI MEMBERSHIP",
+     "id": "hasAliasRadios",
+     "label": "Are you known by any other names or aliases?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "GE/NEXUS/SENTRI MEMBERSHIP",
+     "id": "hasAddlTravelDocRadios",
+     "label": "Have you ever been issued a passport or national identity card for travel by any other country?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "text",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "line1_contactAddress",
+     "label": "Address Line 1",
+     "required": true,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "line2_contactAddress",
+     "label": "Address Line 2",
+     "required": false,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "apt_contactAddress",
+     "label": "Apartment Number",
+     "required": false,
+     "max": 10
+    },
+    {
+     "kind": "text",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "city_contactAddress",
+     "label": "City",
+     "required": true,
+     "max": 70
+    },
+    {
+     "kind": "text",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "state_contactAddress",
+     "label": "State/Province/Region",
+     "required": true,
+     "max": 60
+    },
+    {
+     "kind": "select",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "country_contactAddress",
+     "label": "Country",
+     "required": true,
+     "options": ["AFGHANISTAN (AFG)", "ALAND ISLANDS (ALA)", "ALBANIA (ALB)", "ALGERIA (DZA)", "AMERICAN SAMOA (ASM)", "ANDORRA (AND)", "ANGOLA (AGO)", "ANGUILLA (AIA)", "ANTARCTICA (ATA)", "ANTIGUA AND BARBUDA (ATG)", "ARGENTINA (ARG)", "ARMENIA (ARM)", "ARUBA (ABW)", "AUSTRALIA (AUS)", "AUSTRIA (AUT)", "AZERBAIJAN (AZE)", "BAHAMAS (BHS)", "BAHRAIN (BHR)", "BANGLADESH (BGD)", "BARBADOS (BRB)", "BELARUS (BLR)", "BELGIUM (BEL)", "BELIZE (BLZ)", "BENIN (BEN)", "BERMUDA (BMU)", "BHUTAN (BTN)", "BOLIVIA (BOL)", "BONAIRE, SINT EUSTATIUS AND SABA (BES)", "BOSNIA AND HERZEGOVINA (BIH)", "BOTSWANA (BWA)", "BOUVET ISLAND (BVT)", "BRAZIL (BRA)", "BRITISH INDIAN OCEAN TERRITORY (IOT)", "BRUNEI (BRN)", "BULGARIA (BGR)", "BURKINA FASO (BFA)", "BURMA (BUR)", "BURUNDI (BDI)", "CAMBODIA (KHM)", "CAMEROON (CMR)", "CANADA (CAN)", "CANTON AND ENDERBURY ISLANDS (CTE)", "CAPE VERDE (CPV)", "CAYMAN ISLANDS (CYM)", "CENTRAL AFRICAN REPUBLIC (CAF)", "CHAD (TCD)", "CHILE (CHL)", "CHINA (CHN)", "CHRISTMAS ISLAND (CXR)", "COCOS (KEELING) ISLANDS (CCK)", "COLOMBIA (COL)", "COMOROS (COM)", "CONGO, DEMOCRATIC REPUBLIC OF (COD)", "CONGO, REPUBLIC OF (COG)", "COOK ISLANDS (COK)", "COSTA RICA (CRI)", "COTE D'IVOIRE (CIV)", "CROATIA (HRV)", "CUBA (CUB)", "CURACAO (CUW)", "CYPRUS (CYP)", "CZECH REPUBLIC (CZE)", "DEMOCRATIC YEMEN (YMD)", "DENMARK (DNK)", "DJIBOUTI (DJI)", "DOMINICA (DMA)", "DOMINICAN REPUBLIC (DOM)", "DRONNING MAUD LAND (DML)", "EAST TIMOR (TMP)", "ECUADOR (ECU)", "EGYPT (EGY)", "EL SALVADOR (SLV)", "EQUATORIAL GUINEA (GNQ)", "ERITREA (ERI)", "ESTONIA (EST)", "ETHIOPIA (ETH)", "FALKLAND ISLANDS (FLK)", "FAROE ISLANDS (FRO)", "FIJI (FJI)", "FINLAND (FIN)", "FRANCE (FRA)", "FRANCE METROPOLITAN (FXX)", "FRENCH GUIANA (GUF)", "FRENCH POLYNESIA (PYF)", "FRENCH SOUTHERN TERRITORIES (ATF)", "GABON (GAB)", "GAMBIA (GMB)", "GEORGIA (GEO)", "GERMANY (DEU)", "GHANA (GHA)", "GIBRALTAR (GIB)", "GREECE (GRC)", "GREENLAND (GRL)", "GRENADA (GRD)", "GUADELOUPE (GLP)", "GUAM (GUM)", "GUATEMALA (GTM)", "GUERNSEY (GGY)", "GUINEA (GIN)", "GUINEA-BISSAU (GNB)", "GUYANA (GUY)", "HAITI (HTI)", "HEARD AND MC DONALD ISLANDS (HMD)", "HONDURAS (HND)", "HONG KONG (HKG)", "HUNGARY (HUN)", "ICELAND (ISL)", "INDIA (IND)", "INDONESIA (IDN)", "IRAN (IRN)", "IRAQ (IRQ)", "IRELAND (IRL)", "ISLE OF MAN (IMN)", "ISRAEL (ISR)", "ITALY (ITA)", "JAMAICA (JAM)", "JAPAN (JPN)", "JERSEY (JEY)", "JOHNSTON ISLAND (JTN)", "JORDAN (JOR)", "KAZAKHSTAN (KAZ)", "KENYA (KEN)", "KIRIBATI (KIR)", "KOSOVO (KVV)", "KUWAIT (KWT)", "KYRGYZSTAN (KGZ)", "LAOS (LAO)", "LATVIA (LVA)", "LEBANON (LBN)", "LESOTHO (LSO)", "LIBERIA (LBR)", "LIBYA (LBY)", "LIECHTENSTEIN (LIE)", "LITHUANIA (LTU)", "LUXEMBOURG (LUX)", "MACAU (MAC)", "MACEDONIA (MKD)", "MADAGASCAR (MDG)", "MALAWI (MWI)", "MALAYSIA (MYS)", "MALDIVES (MDV)", "MALI (MLI)", "MALTA (MLT)", "MARSHALL ISLANDS (MHL)", "MARTINIQUE (MTQ)", "MAURITANIA (MRT)", "MAURITIUS (MUS)", "MAYOTTE (MYT)", "MEXICO (MEX)", "MICRONESIA - FEDERATED STATES OF (FSM)", "MIDWAY ISLANDS (MID)", "MOLDOVA (MDA)", "MONACO (MCO)", "MONGOLIA (MNG)", "MONTENEGRO (MNE)", "MONTSERRAT (MSR)", "MOROCCO (MAR)", "MOZAMBIQUE (MOZ)", "MYANMAR (MMR)", "NAMIBIA (NAM)", "NAURU (NRU)", "NEPAL (NPL)", "NETHERLANDS (NLD)", "NETHERLANDS ANTILLES (ANT)", "NEUTRAL ZONE (NTZ)", "NEW CALEDONIA (NCL)", "NEW ZEALAND (NZL)", "NICARAGUA (NIC)", "NIGER (NER)", "NIGERIA (NGA)", "NIUE (NIU)", "NORFOLK ISLAND (NFK)", "NORTH KOREA (PRK)", "NORTHERN MARIANA ISLANDS (MNP)", "NORWAY (NOR)", "OMAN (OMN)", "PAKISTAN (PAK)", "PALAU (PLW)", "PALESTINIAN TERRITORIES (PSE)", "PANAMA (PAN)", "PAPUA NEW GUINEA (PNG)", "PARAGUAY (PRY)", "PERU (PER)", "PHILIPPINES (PHL)", "PITCAIRN ISLANDS (PCN)", "POLAND (POL)", "PORTUGAL (PRT)", "PUERTO RICO (PRI)", "QATAR (QAT)", "REUNION (REU)", "ROMANIA (ROM)", "RUSSIA (RUS)", "RWANDA (RWA)", "SAINT BARTHELEMY (BLM)", "SAINT KITTS AND NEVIS (KNA)", "SAINT LUCIA (LCA)", "SAINT MARTIN (FRENCH PART) (MAF)", "SAINT VINCENT AND THE GRENADINES (VCT)", "SAMOA (WSM)", "SAN MARINO (SMR)", "SAO TOME AND PRINCIPE (STP)", "SAUDI ARABIA (SAU)", "SENEGAL (SEN)", "SERBIA (SRB)", "SERBIA AND MONTENEGRO (SCG)", "SEYCHELLES (SYC)", "SIERRA LEONE (SLE)", "SINGAPORE (SGP)", "SINT MAARTEN (DUTCH PART) (SXM)", "SLOVAKIA (SVK)", "SLOVENIA (SVN)", "SOLOMON ISLANDS (SLB)", "SOMALIA (SOM)", "SOUTH AFRICA (ZAF)", "SOUTH GEORGIA AND THE SOUTH SANDWICH ISLANDS (SGS)", "SOUTH KOREA (KOR)", "SOUTH SUDAN (SSD)", "SPAIN (ESP)", "SRI LANKA (LKA)", "ST. HELENA (SHN)", "ST. PIERRE AND MIQUELON (SPM)", "SUDAN (SDN)", "SURINAME (SUR)", "SVALBARD AND JAN MAYEN ISLANDS (SJM)", "SWAZILAND (SWZ)", "SWEDEN (SWE)", "SWITZERLAND (CHE)", "SYRIA (SYR)", "TAIWAN (TWN)", "TAJIKISTAN (TJK)", "TANZANIA (TZA)", "THAILAND (THA)", "TIMOR-LESTE (TLS)", "TOGO (TGO)", "TOKELAU (TKL)", "TONGA (TON)", "TRINIDAD AND TOBAGO (TTO)", "TUNISIA (TUN)", "TURKEY (TUR)", "TURKMENISTAN (TKM)", "TURKS AND CAICOS ISLANDS (TCA)", "TUVALU (TUV)", "UGANDA (UGA)", "UKRAINE (UKR)", "UNITED ARAB EMIRATES (ARE)", "UNITED KINGDOM (GBR)", "UNITED STATES (USA)", "UNITED STATES MINOR OUTLYING ISLANDS (UMI)", "URUGUAY (URY)", "UZBEKISTAN (UZB)", "VANUATU (VUT)", "VATICAN CITY STATE (HOLY SEE) (VAT)", "VENEZUELA (VEN)", "VIETNAM (VNM)", "VIRGIN ISLANDS (BRITISH) (VGB)", "VIRGIN ISLANDS (U.S.) (VIR)", "WAKE ISLAND (WAK)", "WALLIS AND FUTUNA ISLANDS (WLF)", "WESTERN SAHARA (ESH)", "YEMEN (YEM)", "ZAIRE (ZAR)", "ZAMBIA (ZMB)", "ZIMBABWE (ZWE)"]
+    },
+    {
+     "kind": "select",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "type_contactPhone_0",
+     "label": "Telephone Type",
+     "required": true,
+     "options": ["Home", "Work", "Mobile", "Other"]
+    },
+    {
+     "kind": "select",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "cc_contactPhone_0",
+     "label": "Country Code",
+     "required": true,
+     "options": ["SOUTH KOREA (KOR) (+82)", "UNITED STATES (USA) (+1)", "JAPAN (JPN) (+81)", "UNITED KINGDOM (GBR) (+44)", "GERMANY (DEU) (+49)", "FRANCE (FRA) (+33)", "AUSTRALIA (AUS) (+61)", "SINGAPORE (SGP) (+65)", "TAIWAN (TWN) (+886)"]
+    },
+    {
+     "kind": "text",
+     "section": "YOUR CONTACT INFORMATION",
+     "id": "number_contactPhone_0",
+     "label": "Phone Number",
+     "required": true,
+     "max": 20
+    },
+    {
+     "kind": "text",
+     "section": "Social Media (Optional)",
+     "id": "facebook",
+     "label": "Facebook Page ID",
+     "required": false,
+     "max": 100
+    },
+    {
+     "kind": "text",
+     "section": "Social Media (Optional)",
+     "id": "linkedin",
+     "label": "LinkedIn Profile Link",
+     "required": false,
+     "max": 100
+    },
+    {
+     "kind": "text",
+     "section": "Social Media (Optional)",
+     "id": "twitter",
+     "label": "Twitter User ID",
+     "required": false,
+     "max": 100
+    },
+    {
+     "kind": "text",
+     "section": "Social Media (Optional)",
+     "id": "instagram",
+     "label": "Instagram User ID",
+     "required": false,
+     "max": 100
+    },
+    {
+     "kind": "select",
+     "section": "Social Media (Optional)",
+     "id": "platform_0",
+     "label": "Provider / Platform",
+     "required": false,
+     "options": ["ASKfm", "Facebook", "Flickr", "GitHub"]
+    },
+    {
+     "kind": "checkbox",
+     "section": "Social Media (Optional)",
+     "id": "noSocial",
+     "label": "I do not have an online presence.",
+     "required": false
+    },
+    {
+     "kind": "text",
+     "section": "PARENTS",
+     "id": "firstParentLastName",
+     "label": "Family Name",
+     "required": true,
+     "max": 45
+    },
+    {
+     "kind": "text",
+     "section": "PARENTS",
+     "id": "firstParentFirstName",
+     "label": "First (Given) Name",
+     "required": true,
+     "max": 45
+    },
+    {
+     "kind": "text",
+     "section": "PARENTS",
+     "id": "secondParentLastName",
+     "label": "Family Name",
+     "required": true,
+     "max": 45
+    },
+    {
+     "kind": "text",
+     "section": "PARENTS",
+     "id": "secondParentFirstName",
+     "label": "First (Given) Name",
+     "required": true,
+     "max": 45
+    },
+    {
+     "kind": "radio",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "hasEmploymentRadios",
+     "label": "Do you have a current or previous employer?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "text",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "employerJobTitle",
+     "label": "Job Title",
+     "required": false,
+     "max": 60,
+     "when": ["hasEmploymentRadios", "Yes"]
+    },
+    {
+     "kind": "text",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "employerName",
+     "label": "Employer Name",
+     "required": true,
+     "max": 60,
+     "when": ["hasEmploymentRadios", "Yes"]
+    },
+    {
+     "kind": "text",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "line1_employerAddress",
+     "label": "Address Line 1",
+     "required": true,
+     "max": 60,
+     "when": ["hasEmploymentRadios", "Yes"]
+    },
+    {
+     "kind": "text",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "city_employerAddress",
+     "label": "City",
+     "required": true,
+     "max": 70,
+     "when": ["hasEmploymentRadios", "Yes"]
+    },
+    {
+     "kind": "text",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "state_employerAddress",
+     "label": "State/Province/Region",
+     "required": true,
+     "max": 60,
+     "when": ["hasEmploymentRadios", "Yes"]
+    },
+    {
+     "kind": "select",
+     "section": "EMPLOYMENT INFORMATION",
+     "id": "country_employerAddress",
+     "label": "Country",
+     "required": true,
+     "options": ["AFGHANISTAN (AFG)", "ALAND ISLANDS (ALA)", "ALBANIA (ALB)", "ALGERIA (DZA)", "AMERICAN SAMOA (ASM)", "ANDORRA (AND)", "ANGOLA (AGO)", "ANGUILLA (AIA)", "ANTARCTICA (ATA)", "ANTIGUA AND BARBUDA (ATG)", "ARGENTINA (ARG)", "ARMENIA (ARM)", "ARUBA (ABW)", "AUSTRALIA (AUS)", "AUSTRIA (AUT)", "AZERBAIJAN (AZE)", "BAHAMAS (BHS)", "BAHRAIN (BHR)", "BANGLADESH (BGD)", "BARBADOS (BRB)", "BELARUS (BLR)", "BELGIUM (BEL)", "BELIZE (BLZ)", "BENIN (BEN)", "BERMUDA (BMU)", "BHUTAN (BTN)", "BOLIVIA (BOL)", "BONAIRE, SINT EUSTATIUS AND SABA (BES)", "BOSNIA AND HERZEGOVINA (BIH)", "BOTSWANA (BWA)", "BOUVET ISLAND (BVT)", "BRAZIL (BRA)", "BRITISH INDIAN OCEAN TERRITORY (IOT)", "BRUNEI (BRN)", "BULGARIA (BGR)", "BURKINA FASO (BFA)", "BURMA (BUR)", "BURUNDI (BDI)", "CAMBODIA (KHM)", "CAMEROON (CMR)", "CANADA (CAN)", "CANTON AND ENDERBURY ISLANDS (CTE)", "CAPE VERDE (CPV)", "CAYMAN ISLANDS (CYM)", "CENTRAL AFRICAN REPUBLIC (CAF)", "CHAD (TCD)", "CHILE (CHL)", "CHINA (CHN)", "CHRISTMAS ISLAND (CXR)", "COCOS (KEELING) ISLANDS (CCK)", "COLOMBIA (COL)", "COMOROS (COM)", "CONGO, DEMOCRATIC REPUBLIC OF (COD)", "CONGO, REPUBLIC OF (COG)", "COOK ISLANDS (COK)", "COSTA RICA (CRI)", "COTE D'IVOIRE (CIV)", "CROATIA (HRV)", "CUBA (CUB)", "CURACAO (CUW)", "CYPRUS (CYP)", "CZECH REPUBLIC (CZE)", "DEMOCRATIC YEMEN (YMD)", "DENMARK (DNK)", "DJIBOUTI (DJI)", "DOMINICA (DMA)", "DOMINICAN REPUBLIC (DOM)", "DRONNING MAUD LAND (DML)", "EAST TIMOR (TMP)", "ECUADOR (ECU)", "EGYPT (EGY)", "EL SALVADOR (SLV)", "EQUATORIAL GUINEA (GNQ)", "ERITREA (ERI)", "ESTONIA (EST)", "ETHIOPIA (ETH)", "FALKLAND ISLANDS (FLK)", "FAROE ISLANDS (FRO)", "FIJI (FJI)", "FINLAND (FIN)", "FRANCE (FRA)", "FRANCE METROPOLITAN (FXX)", "FRENCH GUIANA (GUF)", "FRENCH POLYNESIA (PYF)", "FRENCH SOUTHERN TERRITORIES (ATF)", "GABON (GAB)", "GAMBIA (GMB)", "GEORGIA (GEO)", "GERMANY (DEU)", "GHANA (GHA)", "GIBRALTAR (GIB)", "GREECE (GRC)", "GREENLAND (GRL)", "GRENADA (GRD)", "GUADELOUPE (GLP)", "GUAM (GUM)", "GUATEMALA (GTM)", "GUERNSEY (GGY)", "GUINEA (GIN)", "GUINEA-BISSAU (GNB)", "GUYANA (GUY)", "HAITI (HTI)", "HEARD AND MC DONALD ISLANDS (HMD)", "HONDURAS (HND)", "HONG KONG (HKG)", "HUNGARY (HUN)", "ICELAND (ISL)", "INDIA (IND)", "INDONESIA (IDN)", "IRAN (IRN)", "IRAQ (IRQ)", "IRELAND (IRL)", "ISLE OF MAN (IMN)", "ISRAEL (ISR)", "ITALY (ITA)", "JAMAICA (JAM)", "JAPAN (JPN)", "JERSEY (JEY)", "JOHNSTON ISLAND (JTN)", "JORDAN (JOR)", "KAZAKHSTAN (KAZ)", "KENYA (KEN)", "KIRIBATI (KIR)", "KOSOVO (KVV)", "KUWAIT (KWT)", "KYRGYZSTAN (KGZ)", "LAOS (LAO)", "LATVIA (LVA)", "LEBANON (LBN)", "LESOTHO (LSO)", "LIBERIA (LBR)", "LIBYA (LBY)", "LIECHTENSTEIN (LIE)", "LITHUANIA (LTU)", "LUXEMBOURG (LUX)", "MACAU (MAC)", "MACEDONIA (MKD)", "MADAGASCAR (MDG)", "MALAWI (MWI)", "MALAYSIA (MYS)", "MALDIVES (MDV)", "MALI (MLI)", "MALTA (MLT)", "MARSHALL ISLANDS (MHL)", "MARTINIQUE (MTQ)", "MAURITANIA (MRT)", "MAURITIUS (MUS)", "MAYOTTE (MYT)", "MEXICO (MEX)", "MICRONESIA - FEDERATED STATES OF (FSM)", "MIDWAY ISLANDS (MID)", "MOLDOVA (MDA)", "MONACO (MCO)", "MONGOLIA (MNG)", "MONTENEGRO (MNE)", "MONTSERRAT (MSR)", "MOROCCO (MAR)", "MOZAMBIQUE (MOZ)", "MYANMAR (MMR)", "NAMIBIA (NAM)", "NAURU (NRU)", "NEPAL (NPL)", "NETHERLANDS (NLD)", "NETHERLANDS ANTILLES (ANT)", "NEUTRAL ZONE (NTZ)", "NEW CALEDONIA (NCL)", "NEW ZEALAND (NZL)", "NICARAGUA (NIC)", "NIGER (NER)", "NIGERIA (NGA)", "NIUE (NIU)", "NORFOLK ISLAND (NFK)", "NORTH KOREA (PRK)", "NORTHERN MARIANA ISLANDS (MNP)", "NORWAY (NOR)", "OMAN (OMN)", "PAKISTAN (PAK)", "PALAU (PLW)", "PALESTINIAN TERRITORIES (PSE)", "PANAMA (PAN)", "PAPUA NEW GUINEA (PNG)", "PARAGUAY (PRY)", "PERU (PER)", "PHILIPPINES (PHL)", "PITCAIRN ISLANDS (PCN)", "POLAND (POL)", "PORTUGAL (PRT)", "PUERTO RICO (PRI)", "QATAR (QAT)", "REUNION (REU)", "ROMANIA (ROM)", "RUSSIA (RUS)", "RWANDA (RWA)", "SAINT BARTHELEMY (BLM)", "SAINT KITTS AND NEVIS (KNA)", "SAINT LUCIA (LCA)", "SAINT MARTIN (FRENCH PART) (MAF)", "SAINT VINCENT AND THE GRENADINES (VCT)", "SAMOA (WSM)", "SAN MARINO (SMR)", "SAO TOME AND PRINCIPE (STP)", "SAUDI ARABIA (SAU)", "SENEGAL (SEN)", "SERBIA (SRB)", "SERBIA AND MONTENEGRO (SCG)", "SEYCHELLES (SYC)", "SIERRA LEONE (SLE)", "SINGAPORE (SGP)", "SINT MAARTEN (DUTCH PART) (SXM)", "SLOVAKIA (SVK)", "SLOVENIA (SVN)", "SOLOMON ISLANDS (SLB)", "SOMALIA (SOM)", "SOUTH AFRICA (ZAF)", "SOUTH GEORGIA AND THE SOUTH SANDWICH ISLANDS (SGS)", "SOUTH KOREA (KOR)", "SOUTH SUDAN (SSD)", "SPAIN (ESP)", "SRI LANKA (LKA)", "ST. HELENA (SHN)", "ST. PIERRE AND MIQUELON (SPM)", "SUDAN (SDN)", "SURINAME (SUR)", "SVALBARD AND JAN MAYEN ISLANDS (SJM)", "SWAZILAND (SWZ)", "SWEDEN (SWE)", "SWITZERLAND (CHE)", "SYRIA (SYR)", "TAIWAN (TWN)", "TAJIKISTAN (TJK)", "TANZANIA (TZA)", "THAILAND (THA)", "TIMOR-LESTE (TLS)", "TOGO (TGO)", "TOKELAU (TKL)", "TONGA (TON)", "TRINIDAD AND TOBAGO (TTO)", "TUNISIA (TUN)", "TURKEY (TUR)", "TURKMENISTAN (TKM)", "TURKS AND CAICOS ISLANDS (TCA)", "TUVALU (TUV)", "UGANDA (UGA)", "UKRAINE (UKR)", "UNITED ARAB EMIRATES (ARE)", "UNITED KINGDOM (GBR)", "UNITED STATES (USA)", "UNITED STATES MINOR OUTLYING ISLANDS (UMI)", "URUGUAY (URY)", "UZBEKISTAN (UZB)", "VANUATU (VUT)", "VATICAN CITY STATE (HOLY SEE) (VAT)", "VENEZUELA (VEN)", "VIETNAM (VNM)", "VIRGIN ISLANDS (BRITISH) (VGB)", "VIRGIN ISLANDS (U.S.) (VIR)", "WAKE ISLAND (WAK)", "WALLIS AND FUTUNA ISLANDS (WLF)", "WESTERN SAHARA (ESH)", "YEMEN (YEM)", "ZAIRE (ZAR)", "ZAMBIA (ZMB)", "ZIMBABWE (ZWE)"],
+     "when": ["hasEmploymentRadios", "Yes"]
+    }
+   ]
+  },
+  {
+   "path": "/travelInfo",
+   "heading": "ENTER TRAVEL INFORMATION",
+   "items": [
+    {
+     "kind": "radio",
+     "section": "TRAVEL INFORMATION",
+     "id": "transitRadios",
+     "label": "Is your travel to the U.S. occurring in transit to another country?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "text",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "poc_name",
+     "label": "Name",
+     "required": true,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "line1_contactAddress",
+     "label": "Address Line 1",
+     "required": true,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "line2_contactAddress",
+     "label": "Address Line 2",
+     "required": false,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "apt_contactAddress",
+     "label": "Apartment Number",
+     "required": false,
+     "max": 10
+    },
+    {
+     "kind": "text",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "city_contactAddress",
+     "label": "City",
+     "required": true,
+     "max": 70
+    },
+    {
+     "kind": "select",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "state_contactAddress",
+     "label": "State",
+     "required": true,
+     "options": ["UNKNOWN", "ALABAMA", "ALASKA", "ARIZONA", "ARKANSAS", "CALIFORNIA", "COLORADO", "CONNECTICUT", "DELAWARE", "FLORIDA", "GEORGIA", "HAWAII", "IDAHO", "ILLINOIS", "INDIANA", "IOWA", "KANSAS", "KENTUCKY", "LOUISIANA", "MAINE", "MARYLAND", "MASSACHUSETTS", "MICHIGAN", "MINNESOTA", "MISSISSIPPI", "MISSOURI", "MONTANA", "NEBRASKA", "NEVADA", "NEW HAMPSHIRE", "NEW JERSEY", "NEW MEXICO", "NEW YORK", "NORTH CAROLINA", "NORTH DAKOTA", "OHIO", "OKLAHOMA", "OREGON", "PENNSYLVANIA", "RHODE ISLAND", "SOUTH CAROLINA", "SOUTH DAKOTA", "TENNESSEE", "TEXAS", "UTAH", "VERMONT", "VIRGINIA", "WASHINGTON", "WEST VIRGINIA", "WISCONSIN", "WYOMING"]
+    },
+    {
+     "kind": "select",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "cc_contactPhone",
+     "label": "Country Code",
+     "required": true,
+     "options": ["SOUTH KOREA (KOR) (+82)", "UNITED STATES (USA) (+1)", "JAPAN (JPN) (+81)", "UNITED KINGDOM (GBR) (+44)", "GERMANY (DEU) (+49)", "FRANCE (FRA) (+33)", "AUSTRALIA (AUS) (+61)", "SINGAPORE (SGP) (+65)", "TAIWAN (TWN) (+886)"],
+     "start": "UNITED STATES (USA) (+1)"
+    },
+    {
+     "kind": "text",
+     "section": "U.S. POINT OF CONTACT INFORMATION",
+     "id": "number_contactPhone",
+     "label": "Phone Number",
+     "required": true,
+     "max": 20
+    },
+    {
+     "kind": "radio",
+     "section": "ADDRESS WHILE IN THE U.S.",
+     "id": "sameAddressRadios",
+     "label": "Is your Address While in the U.S. same as the U.S. Point of Contact Address listed above?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"],
+     "start": "No"
+    },
+    {
+     "kind": "text",
+     "section": "ADDRESS WHILE IN THE U.S.",
+     "id": "line1_usAddress",
+     "label": "Address Line 1",
+     "required": false,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "ADDRESS WHILE IN THE U.S.",
+     "id": "line2_usAddress",
+     "label": "Address Line 2",
+     "required": false,
+     "max": 60
+    },
+    {
+     "kind": "text",
+     "section": "ADDRESS WHILE IN THE U.S.",
+     "id": "apt_usAddress",
+     "label": "Apartment Number",
+     "required": false,
+     "max": 10
+    },
+    {
+     "kind": "text",
+     "section": "ADDRESS WHILE IN THE U.S.",
+     "id": "city_usAddress",
+     "label": "City",
+     "required": false,
+     "max": 70
+    },
+    {
+     "kind": "select",
+     "section": "ADDRESS WHILE IN THE U.S.",
+     "id": "state_usAddress",
+     "label": "State",
+     "required": false,
+     "options": ["UNKNOWN", "ALABAMA", "ALASKA", "ARIZONA", "ARKANSAS", "CALIFORNIA", "COLORADO", "CONNECTICUT", "DELAWARE", "FLORIDA", "GEORGIA", "HAWAII", "IDAHO", "ILLINOIS", "INDIANA", "IOWA", "KANSAS", "KENTUCKY", "LOUISIANA", "MAINE", "MARYLAND", "MASSACHUSETTS", "MICHIGAN", "MINNESOTA", "MISSISSIPPI", "MISSOURI", "MONTANA", "NEBRASKA", "NEVADA", "NEW HAMPSHIRE", "NEW JERSEY", "NEW MEXICO", "NEW YORK", "NORTH CAROLINA", "NORTH DAKOTA", "OHIO", "OKLAHOMA", "OREGON", "PENNSYLVANIA", "RHODE ISLAND", "SOUTH CAROLINA", "SOUTH DAKOTA", "TENNESSEE", "TEXAS", "UTAH", "VERMONT", "VIRGINIA", "WASHINGTON", "WEST VIRGINIA", "WISCONSIN", "WYOMING"]
+    },
+    {
+     "kind": "text",
+     "section": "EMERGENCY CONTACT INFORMATION IN OR OUT OF THE U.S.",
+     "id": "emergencyFamilyName",
+     "label": "Family Name",
+     "required": true,
+     "max": 45
+    },
+    {
+     "kind": "text",
+     "section": "EMERGENCY CONTACT INFORMATION IN OR OUT OF THE U.S.",
+     "id": "emergencyFirstName",
+     "label": "First (Given) Name",
+     "required": true,
+     "max": 45
+    },
+    {
+     "kind": "text",
+     "section": "EMERGENCY CONTACT INFORMATION IN OR OUT OF THE U.S.",
+     "id": "emergencyEmail",
+     "label": "E-mail Address",
+     "required": true,
+     "max": 100
+    },
+    {
+     "kind": "select",
+     "section": "EMERGENCY CONTACT INFORMATION IN OR OUT OF THE U.S.",
+     "id": "cc_emergencyPhone",
+     "label": "Country Code",
+     "required": true,
+     "options": ["SOUTH KOREA (KOR) (+82)", "UNITED STATES (USA) (+1)", "JAPAN (JPN) (+81)", "UNITED KINGDOM (GBR) (+44)", "GERMANY (DEU) (+49)", "FRANCE (FRA) (+33)", "AUSTRALIA (AUS) (+61)", "SINGAPORE (SGP) (+65)", "TAIWAN (TWN) (+886)"]
+    },
+    {
+     "kind": "text",
+     "section": "EMERGENCY CONTACT INFORMATION IN OR OUT OF THE U.S.",
+     "id": "number_emergencyPhone",
+     "label": "Phone Number",
+     "required": true,
+     "max": 20
+    }
+   ]
+  },
+  {
+   "path": "/eligibilityQuestions",
+   "heading": "ENTER ELIGIBILITY QUESTIONS",
+   "items": [
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility1",
+     "label": "1) Do you have a physical or mental disorder; or are you a drug abuser or addict; or do you currently have any of the following diseases (communicable diseases are specified pursuant to section 361(b) of the Public Health Service Act): Cholera Diphtheria Tuberculosis, infectious Plague Smallpox Yellow Fever Viral Hemorrhagic Fevers, including Ebola, Lassa, Marburg, Crimean-Congo Severe acute respiratory illnesses capable of transmission to other persons and likely to cause mortality.",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility2",
+     "label": "2) Have you ever been arrested or convicted for a crime that resulted in serious damage to property, or serious harm to another person or government authority?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility3",
+     "label": "3) Have you ever violated any law related to possessing, using, or distributing illegal drugs?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility4",
+     "label": "4) Do you seek to engage in or have you ever engaged in terrorist activities, espionage, sabotage, or genocide?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility5",
+     "label": "5) Have you ever committed fraud or misrepresented yourself or others to obtain, or assist others to obtain, a visa or entry into the United States?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility6",
+     "label": "6) Are you currently seeking employment in the United States or were you previously employed in the United States without prior permission from the U.S. government?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility7",
+     "label": "7) Have you ever been denied a U.S. visa you applied for with your current or previous passport, or have you ever been refused admission to the United States or withdrawn your application for admission at a U.S. port of entry?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility8",
+     "label": "8) Have you ever stayed in the United States longer than the admission period granted to you by the U.S. government?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "radio",
+     "section": "ELIGIBILITY QUESTIONS",
+     "id": "eligibility9",
+     "label": "9) Have you traveled to, or been present in Cuba, Iran, Iraq, Libya, North Korea, Somalia, Sudan, Syria or Yemen on or after March 1, 2011?",
+     "required": true,
+     "must": true,
+     "options": ["Yes", "No"]
+    },
+    {
+     "kind": "checkbox",
+     "section": "WAIVER OF RIGHTS",
+     "id": "applicantCertification",
+     "label": "I, the applicant, hereby certify that I have read, or have had read to me, all the questions and statements on this application and understand all the questions and statements on this application. The answers and information furnished in this application are true and correct to the best of my knowledge and belief.",
+     "required": true,
+     "body": "WAIVER OF RIGHTS\n\nI have read and understand that I hereby waive for the duration of my travel authorization obtained via ESTA any rights to review or appeal of a U.S. Customs and Border Protection Officer's determination as to my admissibility, or to contest, other than on the basis of an application for asylum, any removal action arising from an application for admission under the Visa Waiver Program.\n\nIn addition to the above waiver, as a condition of each admission into the United States under the Visa Waiver Program, I agree that the submission of biometric identifiers (including fingerprints and photographs) during processing upon arrival in the United States shall reaffirm my waiver of any rights to review or appeal of a U.S. Customs and Border Protection Officer's determination as to my admissibility, or to contest, other than on the basis of an application for asylum, any removal action arising from an application for admission under the Visa Waiver Program.\n\nCERTIFICATION"
+    }
+   ]
+  }
+ ]
+}

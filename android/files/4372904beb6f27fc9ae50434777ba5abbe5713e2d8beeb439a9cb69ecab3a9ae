@@ -1,0 +1,29 @@
+// 사용자의 EXAONE 키. 이 PC(또는 앱이 깔린 기기)에서 쓰는 키는 그 기기의 파일 하나에 둔다. 어느 주소나 브라우저로 열어도 같은 키를 쓴다.
+// 다른 기기에서 연 화면의 키는 그 기기의 브라우저에만 있고, 여기에 저장하지 않는다.
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+
+// 머리글에 넣어도 안전한 글자만 받는다
+export const validKey = (k) => typeof k === "string" && /^[A-Za-z0-9._~+/=-]{8,400}$/.test(k);
+
+// 이 기기의 키 파일. 이름이 .env 로 끝나서 git, 화면 서버, 다른 기기의 VM, 앱 묶음에 들어가지 않는다
+export const keyStore = (file) => ({
+  async read() {
+    const k = (await readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; })).trim();
+    return validKey(k) ? k : null;
+  },
+  async save(key) { if (!validKey(key)) throw new Error("키 모양이 아닙니다"); await writeFile(`${file}.tmp`, key + "\n", { mode: 0o600 }); await rename(`${file}.tmp`, file); },
+  remove: () => rm(file, { force: true }),
+});
+
+// LG 서버에 한 글자만 물어 본다: "ok" | "bad" | "unknown"(연결이 안 되거나 다른 오류)
+export async function checkKey(baseURL, key, ask = fetch) {
+  try {
+    const r = await ask(`${baseURL}/chat/completions`, {
+      method: "POST", signal: AbortSignal.timeout(15000),
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: "k-exaone", max_tokens: 1, messages: [{ role: "user", content: "hi" }] }),
+    });
+    await r.body?.cancel();
+    return r.ok ? "ok" : r.status === 401 || r.status === 403 ? "bad" : "unknown";
+  } catch { return "unknown"; }
+}

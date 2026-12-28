@@ -1,0 +1,142 @@
+{
+  "start": {
+    "file": "start.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-27T03:41:28.726Z",
+    "no": 0
+  },
+  "security": {
+    "file": "security.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-27T03:41:31.460Z",
+    "no": 1
+  },
+  "tpa": {
+    "file": "tpa.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:27:48.263Z",
+    "no": 2
+  },
+  "passport": {
+    "file": "passport.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:30:53.008Z",
+    "no": 3
+  },
+  "selfie": {
+    "file": "selfie.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:28:55.838Z",
+    "no": 5
+  },
+  "add": {
+    "file": "add.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-25T23:21:39.392Z",
+    "no": 4
+  },
+  "applicant": {
+    "file": "applicant.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:29:29.594Z",
+    "no": 6
+  },
+  "code": {
+    "file": "code.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:39:34.260Z",
+    "no": 7
+  },
+  "personal": {
+    "file": "personal.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:42:48.827Z",
+    "no": 8
+  },
+  "job": {
+    "file": "job.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:42:00.951Z",
+    "no": 9
+  },
+  "travel": {
+    "file": "travel.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T02:23:50.237Z",
+    "no": 10
+  },
+  "address": {
+    "file": "address.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-25T23:25:59.772Z",
+    "no": 11
+  },
+  "eligibility": {
+    "file": "eligibility.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T02:25:32.691Z",
+    "no": 12
+  },
+  "oath": {
+    "file": "oath.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T02:25:42.215Z",
+    "no": 13
+  },
+  "review": {
+    "file": "review.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T02:26:00.744Z",
+    "no": 14
+  },
+  "next": {
+    "file": "next.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T02:33:46.836Z",
+    "no": 15
+  },
+  "disclaimer": {
+    "file": "disclaimer.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T00:27:30.949Z",
+    "no": 16
+  },
+  "window-capture": {
+    "file": "window-capture.png",
+    "title": "확인 창: Capture",
+    "text": "사이트에 뜬 창과 같은 내용입니다. 읽고 버튼을 고르면 모두의 GPT가 사이트에서 같은 버튼을 누릅니다.",
+    "at": "2026-12-26T00:29:18.877Z",
+    "no": 17
+  },
+  "form-are-you-now-a-citizen-or-national-of-an-": {
+    "file": "form-are-you-now-a-citizen-or-national-of-an-.png",
+    "title": "정보 적기: Are you now, a citizen or national of an…, Have you ever been a citizen or national…",
+    "text": "팝업의 칸을 채우고 '보내고 계속 진행' 을 누릅니다. 모두의 GPT가 사이트의 칸을 채우고 다음 화면으로 넘어갑니다.",
+    "at": "2026-12-25T23:23:03.786Z",
+    "no": 18
+  },
+  "todo": {
+    "file": "todo.png",
+    "title": "",
+    "text": "",
+    "at": "2026-12-26T02:36:36.044Z",
+    "no": 19
+  }
+}

@@ -1,0 +1,164 @@
+// opencode 권한 정책. 요청의 도구 입력은 p.metadata.input 에 들어 있다.
+// 허용: 공식 ESTA 사이트와 VM 페이지를 여는 것, 그리고 이 세션이 연 탭을 조작하는 것.
+// 거절: 셸, 파일 읽기/쓰기, 다른 사이트, 다른 탭, 페이지 스크립트(eval), 약관 동의, 최종 제출과 결제.
+// ESTA 의 사이트와 버튼 제한은 스킬북의 vm-tasks/esta/policy.json 에서 읽는다.
+import { readFileSync } from "node:fs";
+import { isCodeSubmit, isTermsChoice, parseDialog, parseTerms, signature } from "./dialog.mjs";
+const POLICY = new URL("../vm-tasks/esta/policy.json", import.meta.url);
+const VM = "http://127.0.0.1:8080";
+const READ_TEXT = ['document.body.innerText', 'document.body.textContent', 'document.querySelector("main").textContent'];
+const READ = new Set(["snapshot", "screenshot", "wait", "wait_for", "scroll", "find"]);
+const ACT = new Set(["click", "type", "fill", "press", "select", "hover"]);
+const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
+
+// 정책 파일이 없거나 형식이 틀리면 예외가 나고 실행은 시작되지 않는다 (느슨하게 넘어가지 않는다)
+// 선택 항목(radio)의 글과 위치만 읽는다. 골랐는지나 입력한 값은 읽지 않는다. rules.md 에 같은 식이 있다
+export const READ_CHOICES = `[...document.querySelectorAll('input[type=radio],[role=radio]')].map((e) => { const l = e.labels?.[0] ?? e.parentElement, r = l.getBoundingClientRect(); return { text: l.innerText, rect: [r.x, r.y, r.width, r.height] }; })`;
+// 약관을 대화창 팝업으로 보여 주는 데 필요한 자료를 한 번에 돌려주는 실행문. rules.md 와 약관 선택 메시지가 같이 쓴다
+export const SHOW_TERMS = `await tools.browse.scroll({tab, ref}); const snap = await tools.browse.snapshot({tab}); const text = await tools.browse.eval({tab, expression: "document.body.innerText"}); const labels = await tools.browse.screenshot({tab, labels:true}); const shot = await tools.browse.screenshot({tab, format:"jpeg", quality:70}); const choices = await tools.browse.eval({tab, expression: "${READ_CHOICES}"}); return {snap, text, labels, shot, choices};`;
+// 확인 창의 그림이 빠졌을 때 다시 가져오는 실행문
+export const SHOW_DIALOG = `const snap = await tools.browse.snapshot({tab}); const text = await tools.browse.eval({tab, expression: "document.body.innerText"}); const labels = await tools.browse.screenshot({tab, labels:true}); const shot = await tools.browse.screenshot({tab, format:"jpeg", quality:70}); return {snap, text, labels, shot};`;
+export function loadPolicy(text = readFileSync(POLICY, "utf8"), { readOnlyOk = false } = {}) {
+  const j = JSON.parse(text), btn = j["사용자만_누르는_버튼"] ?? {};
+  const words = (k) => {
+    if (!Array.isArray(btn[k]) || !btn[k].length || btn[k].some((w) => typeof w !== "string" || !w.trim())) throw new Error(`policy.json: ${k} 목록이 비었거나 잘못됨`);
+    return btn[k].map((w) => w.trim().toLowerCase());
+  };
+  const sites = (k) => {
+    if (!Array.isArray(j[k]) || j[k].some((u) => !u.startsWith("https://") || originOf(u) !== u)) throw new Error(`policy.json: ${k} 는 https:// 주소 목록이어야 함`);
+    return j[k];
+  };
+  const apply = sites("신청_사이트");
+  if (!apply.length && !(readOnlyOk && sites("읽기만_하는_사이트").length)) throw new Error("policy.json: 신청_사이트 가 비었음");
+  return { apply, readOnly: sites("읽기만_하는_사이트"), agree: words("약관_동의와_확인"), final: words("최종_제출과_결제"), firstSearch: j["첫_답변에서만_웹검색"] === true };
+}
+// 세션 상태: 이 세션이 연 탭(번호 → 출처)과 아직 번호를 모르는 새 탭의 출처
+// 일반 대화는 VM 페이지와 신청 사이트, ESTA 세션은 신청 사이트와 안내 사이트만 연다
+const state = (policy, origins) => ({ tabs: new Map(), opening: [], policy, origins, search: false, typed: false });
+export const newState = (policy = loadPolicy()) => state(policy, [VM, ...policy.apply]);
+export const estaState = (policy = loadPolicy()) => state(policy, [...policy.apply, ...policy.readOnly]);
+
+// 탭을 연 navigate 의 답에서 그 탭의 실제 주소를 찾는다. 답 전체가 그 JSON 일 때만 믿는다(화면 글자는 믿지 않는다)
+export function openedAt(outputs, tab) {
+  for (const o of outputs.toReversed()) {
+    if (!o.includes('"navigated"')) continue;
+    try { const j = JSON.parse(o); if (j.navigated === true && j.tab === tab) return originOf(j.url); } catch { /* 다른 출력 */ }
+  }
+  return null;
+}
+
+// 사용자가 팝업에서 고른 버튼. 느린 기기에서는 한 번 누른 것이 먹지 않을 때가 있어, 같은 창이 그대로 떠 있으면 같은 버튼을 몇 번 더 누를 수 있다.
+// 약관의 선택 항목, 메일 코드 내기, 최종 제출과 결제에는 쓰지 않는다. 그것들은 decide 가 먼저 거른다
+export const agreeTo = (st, d, name, times = 4) => { st.agreed = { name, title: d.title, buttons: [...d.buttons], body: d.body.map(squash), fields: d.fields ?? [], left: times }; };
+const squash = (t) => String(t).replace(/\s+/g, " ").trim();
+/** 지금 창이 사용자가 고른 그 창이면 고른 버튼의 이름. 읽은 글이 덜 잡혔을 수는 있어도, 사용자가 못 본 글이 있으면 다른 창이다 */
+export function agreedIn(st, d) {
+  const a = st?.agreed; if (!a || a.left < 1 || !d || d.kind === "terms" || d.title !== a.title) return null;
+  const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]), body = d.body.map(squash);
+  return same(d.buttons, a.buttons) && same(d.fields ?? [], a.fields) && (body.length || !a.body.length) && body.every((t) => a.body.includes(t)) ? a.name : null;
+}
+
+// outputs: 이 세션의 도구 출력 문자열(오래된 것부터). 클릭할 요소의 이름을 찾는 데 쓴다.
+export function decide(p, st, outputs = []) {
+  const no = (why) => ({ ok: false, why });
+  if (p.action === "skill" && (p.resources ?? []).every((r) => /^browse(:browse)?(@sha256:[0-9a-f]{64})?$/.test(r))) return { ok: true };
+  // 웹검색은 사용자가 개인정보를 주기 전(첫 답변)에만: 검색어로 정보가 나가는 일을 막는다
+  if (p.action === "websearch") return st.search && st.policy.firstSearch ? { ok: true } : no("웹검색은 첫 답변에서만 할 수 있음");
+  if (!/^browse_/.test(p.action ?? "")) return no(p.action === "skill" ? `허용되지 않은 스킬 ${p.resources}` : "허용되지 않은 도구");
+  const kind = p.action.slice(7), input = p.metadata?.input ?? {};
+  if (kind === "status") return { ok: true };
+
+  const opens = kind === "navigate" || (kind === "tabs" && input.action === "new");
+  if (opens) {
+    const origin = originOf(input.url);
+    // 다른 기기에서 시킨 일은 그 기기의 Chrome 에만, 이 PC 의 일은 이 PC 에만 연다
+    if (input.browser !== undefined) return no("browser 는 넣지 마라");
+    if (!st.origins.includes(origin)) return no("허용되지 않은 주소");
+    if ((input.allowedOrigins ?? []).some((o) => !st.origins.includes(originOf(o)))) return no("allowedOrigins 에 다른 주소가 있음");
+    const long = (input.allowedOrigins ?? []).find((o) => /^https?:/i.test(o) && String(o).replace(/\/$/, "") !== originOf(o));   // 경로가 붙으면 browse 가 거절한다
+    if (long) return no(`allowedOrigins 에는 경로 없이 사이트 주소만 넣어라: ["${originOf(long)}"]`);
+    if (kind === "navigate" && !input.allowedOrigins?.length) return no(`allowedOrigins: ["${origin}"] 을 넣어서 다시 불러라`);
+    if (typeof input.tab === "number") {
+      if (!st.tabs.has(input.tab)) return no("이 세션이 연 탭이 아님");
+      st.tabs.set(input.tab, origin);
+    } else st.opening.push(origin);
+    return { ok: true };
+  }
+
+  // 만든 스킬: 사용자가 답하기 전에는 칸에 쓰지 못한다. 예시 값을 답으로 여기고 넣은 일이 있었다
+  if (st.wait && /^(fill|type|select|press)$/.test(kind)) return no("사용자가 아직 값을 답하지 않았다. 예시는 답이 아니다. 칸이 보이는 화면까지 왔으면 여기서 멈춰라. 묻는 팝업은 브리지가 띄운다");
+  if (typeof input.tab !== "number") return no(/^\d+$/.test(input.tab ?? "") ? `tab 은 따옴표 없이 숫자로 넣어라. tab: ${input.tab} 으로 고쳐 다시 실행해라` : "tab 번호가 필요함");
+  if (!st.tabs.has(input.tab)) {
+    if (!st.opening.length) return no("이 세션이 연 탭이 아님");
+    // 주소는 browse 가 답한 값을 먼저 믿는다. 여는 데 실패한 주소가 opening 에 남으면 순서가 밀려 다른 탭에 붙는다
+    const real = openedAt(outputs, input.tab), at = real ? st.opening.lastIndexOf(real) : st.opening.length - 1;   // 모르면 방금 연 것
+    if (at < 0) return no("이 세션이 연 탭이 아님");
+    st.tabs.set(input.tab, st.opening.splice(at, 1)[0]);
+  }
+  if (kind === "tabs") return input.action === "close" ? { ok: true } : no("허용되지 않은 탭 작업");
+  if (READ.has(kind)) return { ok: true };
+  if (kind === "eval") return READ_TEXT.includes(input.expression) || input.expression === READ_CHOICES ? { ok: true } : no(`eval 은 본문 읽기만 허용: ${READ_TEXT.join(" 또는 ")}`);
+  // 올리기: 사용자가 대화창에서 방금 고른 여권 사진 그 파일만, 신청 사이트에만
+  if (kind === "upload") {
+    const files = [input.files].flat(), same = (a) => String(a).replaceAll("\\", "/").toLowerCase();
+    if (!st.policy.apply.includes(st.tabs.get(input.tab))) return no("신청 사이트에만 올릴 수 있음");
+    if (!st.upload || st.upload.left < 1 || files.length !== 1 || typeof files[0] !== "string" || same(files[0]) !== same(st.upload.path)) return no("사용자가 대화창에서 올린 여권 사진만 올릴 수 있음");
+    st.upload.left--; st.typed = true;
+    return { ok: true };
+  }
+  if (!ACT.has(kind)) return no("허용되지 않은 브라우저 도구");
+  if (st.policy.readOnly.includes(st.tabs.get(input.tab))) return no("안내 사이트는 읽기만 할 수 있음");
+  if (!st.policy.apply.includes(st.tabs.get(input.tab))) return st.tabs.get(input.tab) === VM ? { ok: true } : no("허용되지 않은 사이트");
+
+  // ESTA 사이트: 최종 제출과 결제는 사람이 직접 한다
+  if (input.submit || (kind === "press" && /enter/i.test(String(input.key)))) return no("ESTA 에서 Enter 제출은 금지. 버튼 이름을 확인하고 click 을 써라");
+  if (kind !== "click" && kind !== "hover") st.typed = true;   // 이제부터 화면에 개인정보가 있을 수 있다
+  if (kind === "click") {
+    const name = labelOf(input.ref, outputs);
+    if (!name) return no("누를 요소의 이름을 알 수 없음. 먼저 snapshot 을 따로 실행해 결과를 반환한 뒤 ref 로 click 하라");
+    const has = (list) => list.some((w) => name.toLowerCase().includes(w));
+    // 메일 인증 코드 내기: 사용자가 대화창에서 코드를 적고 고른 때에만, 그 창에서 한 번
+    const now = parseDialog(outputs);
+    if (isCodeSubmit(now, name) && st.once?.name === name && st.once.sig === signature(now)) { st.once = null; return { ok: true }; }
+    if (has(st.policy.final)) return no(`"${name}" 은 최종 제출/결제일 수 있어 사용자가 직접 눌러야 한다`);
+    // 약관의 선택 항목(예, 아니오 모두): 사용자가 전문을 읽고 고른 그 항목을, 그 약관에서 한 번만
+    if (isTermsChoice(input.ref, outputs)) {
+      const t = parseTerms(outputs);
+      if (t && st.once?.name === name && st.once.sig === signature(t) && t.refs[name] === input.ref) { st.once = null; return { ok: true }; }
+      return no("약관 선택은 사용자가 대화창 팝업에서 고른 뒤 그 항목만 누를 수 있다. 약관을 보여 주고 멈춰라");
+    }
+    // 사용자가 대화창 팝업에서 직접 고른 버튼: 사용자가 본 그 창이 떠 있을 때 한 번만
+    if (st.once && st.once.name === name && st.once.sig === signature(parseDialog(outputs))) { st.once = null; return { ok: true }; }
+    if (has(st.policy.agree) && agreedIn(st, now) === name) { st.agreed.left--; return { ok: true }; }
+    if (has(st.policy.agree)) return no(`"${name}" 은 약관 동의나 확인이라 사용자가 직접 눌러야 한다. 여기서 멈추고 사용자에게 부탁하라`);
+  }
+  return { ok: true };
+}
+
+// 가장 최근 snapshot 출력에서 `button "이름" [ref=e12]` 의 이름을 찾는다
+export function labelOf(ref, outputs) {
+  if (!/^\w+$/.test(ref ?? "")) return null;
+  const re = new RegExp(`(\\S+) \\\\?"((?:[^"\\\\\\n]|\\\\(?!"))*)\\\\?" \\[ref=${ref}(?=[\\] ])`, "g");
+  for (let i = outputs.length - 1; i >= 0; i--) {
+    const hits = [...outputs[i].matchAll(re)];
+    if (hits.length) return hits.at(-1)[2] || null;
+  }
+  return null;
+}
+
+// 대화창에 보여줄 한 줄 설명. 입력한 값은 개인정보일 수 있어 절대 넣지 않는다.
+export function describe(p, outputs = []) {
+  const kind = String(p.action).replace(/^browse_/, ""), input = p.metadata?.input ?? {}, name = labelOf(input.ref, outputs);
+  if (kind === "navigate" || (kind === "tabs" && input.action === "new")) { const u = originOf(input.url) && new URL(input.url); return `페이지 열기: ${u ? u.origin + u.pathname : "(주소 없음)"}`; }
+  if (kind === "click") return `누르기: ${name ?? "(이름 모름)"}`;
+  if (kind === "fill" || kind === "type" || kind === "select") return `입력: ${name ?? "입력란"} (값은 표시하지 않음)`;
+  if (kind === "upload") return "여권 사진 올리기";
+  if (kind === "screenshot") return "화면 캡처";
+  if (kind === "snapshot" || kind === "eval") return "화면 읽기";
+  if (kind === "wait_for") return "화면이 바뀌기를 기다림";
+  if (kind === "websearch") return "웹검색";
+  if (kind === "tabs") return input.action === "close" ? "탭 닫기" : "탭 확인";
+  if (kind === "status") return "브라우저 상태 확인";
+  if (p.action === "skill") return "브라우저 사용법 불러오기";
+  return `도구 사용: ${kind}`;
+}

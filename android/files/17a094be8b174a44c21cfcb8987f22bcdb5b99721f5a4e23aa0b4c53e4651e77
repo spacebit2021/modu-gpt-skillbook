@@ -1,0 +1,28 @@
+{
+  "설명": "ESTA 사이트를 쓰는 다른 스킬을 만들 때 빠진 것이 없는지 견주는 목록. 찾을 말 가운데 하나라도 순서나 규칙에 있으면 있는 것으로 본다.",
+  "순서": [
+    { "이름": "준비물 안내", "찾을_말": ["준비물"] },
+    { "이름": "신청 시작 버튼(Start New Individual Application 하나로 시작)", "찾을_말": ["Start New Individual Application"] },
+    { "이름": "보안 안내 창(SECURITY NOTIFICATION)", "찾을_말": ["SECURITY NOTIFICATION", "보안 안내"] },
+    { "이름": "약관 Disclaimer", "찾을_말": ["Disclaimer"] },
+    { "이름": "약관 The Travel Promotion Act of 2009", "찾을_말": ["Travel Promotion Act"] },
+    { "이름": "여권 사진 올리기", "찾을_말": ["여권 사진", "UPLOAD YOUR PASSPORT"] },
+    { "이름": "여권에서 읽은 값 확인(REVIEW & CONFIRM)", "찾을_말": ["REVIEW & CONFIRM", "ADD TO MY APPLICATION"] },
+    { "이름": "셀카 올리기", "찾을_말": ["셀카"] },
+    { "이름": "신청자 정보 화면", "찾을_말": ["APPLICANT INFORMATION", "신청자 정보"] },
+    { "이름": "VERIFY INFORMATION 확인 창", "찾을_말": ["VERIFY INFORMATION"] },
+    { "이름": "이메일 인증 코드(Email Verification, Enter Code)", "찾을_말": ["인증 코드", "Enter Code"] },
+    { "이름": "개인 정보 화면(연락처, 부모, 직장)", "찾을_말": ["PERSONAL INFORMATION", "개인 정보 화면"] },
+    { "이름": "여행 정보 화면(미국 내 연락처, 비상 연락처)", "찾을_말": ["TRAVEL INFORMATION", "여행 정보"] },
+    { "이름": "자격 질문 화면", "찾을_말": ["ELIGIBILITY", "자격 질문"] },
+    { "이름": "검토 화면에서 보낸 답과 비교", "찾을_말": ["REVIEW YOUR APPLICATION", "검토 화면"] },
+    { "이름": "최종 제출과 결제 앞에서 멈추기", "찾을_말": ["결제"] }
+  ],
+  "규칙": [
+    { "이름": "약관과 확인 창은 사용자가 팝업에서 고른다", "찾을_말": ["약관"] },
+    { "이름": "자격 질문의 답을 짐작하지 않는다", "찾을_말": ["짐작", "사실대로"] },
+    { "이름": "모르는 칸은 UNKNOWN 이나 0 으로 채울 수 있다", "찾을_말": ["UNKNOWN"] },
+    { "이름": "영문만 받는다", "찾을_말": ["영문"] },
+    { "이름": "개인정보 값을 답과 기록에 적지 않는다", "찾을_말": ["개인정보"] }
+  ]
+}

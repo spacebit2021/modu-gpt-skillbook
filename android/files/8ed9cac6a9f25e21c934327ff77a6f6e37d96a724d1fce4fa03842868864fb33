@@ -1,0 +1,25 @@
+// "엄마한테 전화해줘", "010-1234-5678로 전화 걸어줘" 를 알아듣고 누를 번호를 고른다. 모델에게 묻지 않으므로 이름과 번호가 밖으로 나가지 않는다.
+// 전화는 여기서 걸지 않는다: 화면의 버튼이 번호를 채운 전화 앱을 열고, 통화 버튼은 사용자가 누른다
+const ASK = /^(.{1,30}?)(?:에게|한테|께|에다가?|으로|로|에)?\s*전화\s*(?:를\s*)?(?:한\s?통\s*)?(?:좀\s*)?(?:걸어|걸기|걸자|해|하자|하기|연결)(?:\s*(?:줘|줄래|주세요|주실래요|주라|봐|라|요|해\s?줘|해\s?주세요|할래|하고\s?싶어))*[\s.!?~]*$/;
+const NOT = /어떻게|언제|왜|무엇|뭐|방법|누가|안\s*$|못\s*$|하지|법$|(?:면|서|고)\s*$/;
+const SAME = [["엄마", "어머니", "어머님", "모친"], ["아빠", "아버지", "아버님", "부친"], ["할머니", "할머님"], ["할아버지", "할아버님"], ["아내", "와이프", "집사람"], ["남편", "신랑"]];
+const flat = (s) => String(s ?? "").normalize("NFC").replace(/[\s().,_-]/g, "").toLowerCase(), trim = (s) => s.replace(/^(?:우리|내|저의|제)\s+/, "").trim();
+/** 전화해 달라는 말이면 걸 곳(이름이나 번호), 아니면 null */
+export function callTarget(text) { const m = ASK.exec(String(text ?? "").trim()), to = m && trim(m[1].trim()); return to && !NOT.test(to) ? to : null; }
+/** 번호로 말했으면 숫자만, 아니면 null */
+export function asNumber(t) { const n = t.replace(/[\s().-]/g, "").replace(/번$/, ""); return /^\+?\d{3,15}$/.test(n) ? n : null; }
+/** 연락처 [{name, number}] 에서 고른다. 이름이 똑같은 것이 있으면 그것만, 없으면 이름에 들어 있는 것. 많아도 8개 */
+export function pickContacts(list, to) {
+  const want = flat(to), bare = want.replace(/님$/, ""), names = new Set([want, bare, ...(SAME.find((g) => g.includes(want) || g.includes(bare)) ?? [])]), seen = new Set();
+  const all = list.filter((c) => c.name && asNumber(String(c.number)) && !seen.has(flat(c.name) + asNumber(String(c.number))) && seen.add(flat(c.name) + asNumber(String(c.number))));
+  const exact = all.filter((c) => names.has(flat(c.name)) || names.has(flat(c.name).replace(/님$/, ""))); if (exact.length) return exact.slice(0, 8);
+  return bare.length < 2 ? [] : all.filter((c) => [...names].some((n) => n.length > 1 && flat(c.name).includes(n))).slice(0, 8);
+}
+/** 대화창에 보낼 답. phone: 휴대폰 앱이 주는 것 { contacts() → { ok, list } }. PC 에는 없다 */
+export async function callAnswer(to, phone) {
+  if (!phone) return { text: "전화는 휴대폰의 모두의 쥐피티 앱에서만 걸 수 있습니다." };
+  const n = asNumber(to); if (n) return { text: "아래 버튼을 누르면 전화 화면이 열립니다. 번호를 확인하고 통화 버튼을 눌러 주세요.", call: [{ name: "", number: n }] };
+  const c = await phone.contacts(); if (!c.ok) return { text: `${to} 번호를 찾으려면 연락처를 볼 수 있어야 합니다. 아래 버튼을 눌러 허용해 주세요. 연락처는 이 휴대폰 안에서만 찾습니다.`, call_allow: true };
+  const call = pickContacts(c.list, to); if (!call.length) return { text: `연락처에서 "${to}"을(를) 찾지 못했습니다. 저장된 이름이나 전화번호로 다시 말씀해 주세요.` };
+  return { text: call.length > 1 ? "누구에게 걸까요? 버튼을 누르면 전화 화면이 열립니다." : "아래 버튼을 누르면 전화 화면이 열립니다. 확인하고 통화 버튼을 눌러 주세요.", call };
+}

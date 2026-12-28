@@ -1,0 +1,106 @@
+// SKILL 대화창(/chat)이 부르는 opencode 서버를 PC 가 아니라 VM 에서 돌린다.
+//   브리지 → /net 대기열 → 페이지의 중계(net-relay.mjs) → VM 의 4096(vm-relay.mjs) → VM 의 127.0.0.1:4097(opencode)
+//   VM 의 opencode → 관문 192.0.2.1:8791/router → 이 PC 의 라우터(8787). 라우터와 LG 키는 VM 에 넣지 않는다
+// 팝업, 입력 요청, 권한 판단은 브리지에 있던 것을 그대로 쓴다. 바뀌는 것은 어디로 보내느냐뿐이다.
+
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+/** fetch 와 같은 모양으로 VM 의 포트를 부른다. request 는 net-queue 의 request */
+export const vmFetcher = (request) => (guestPort) => async (path, { method = "GET", headers = {}, body = null, ms = 110000, signal } = {}) => {   // CPU 1개 VM 은 바쁘면 1분을 넘겨 답하기도 한다
+  signal?.throwIfAborted();
+  const gone = signal && new Promise((_, bad) => signal.addEventListener("abort", () => bad(signal.reason), { once: true }));
+  const job = request({ guestPort, method, path, headers, body: body ?? null, timeoutMs: ms });
+  const r = await (gone ? Promise.race([job, gone]) : job);
+  if (r.error) throw new Error(r.error);
+  return new Response([204, 205, 304].includes(r.status) ? null : r.body, { status: r.status });
+};
+
+/** opencode 주소에 든 세션 번호 */
+export const sidOf = (path) => /^\/api\/session\/([^/?]+)/.exec(path)?.[1] ?? null;
+/** VM 에서 할지(true), PC 에서 할지. place: vm | pc | auto, known: 이미 있는 세션이 VM 에 있는가(새 세션이면 null),
+ *  alive: 이 PC 의 VM 탭이 켜져 있는가, up: VM 의 opencode 가 답하면 null, 아니면 까닭 */
+export async function choosePlace(place, { known = null, alive, up }) {
+  if (known === false || (known === null && (place === "pc" || (place === "auto" && !alive)))) return false;
+  const why = await up();
+  if (!why) return true;
+  if (known || place === "vm") throw new Error(why);
+  return false;   // VM 은 켜져 있지만 opencode 가 아직 준비되지 않았다
+}
+
+/** 이 PC 에 opencode 프로그램이 있는가. 이름만 적었으면(PATH 에서 찾는다) 있다고 본다 */
+export const pcProgram = (file, exists) => !/[\\/]/.test(file) || exists(file);
+/** 프로그램을 띄운다. 띄우지 못하면 브리지를 끄지 않고 failed() 로 까닭을 알려 준다 */
+export function startProgram(spawn, file, args, options) {
+  let why = null; const child = spawn(file, args, options);
+  child.on("error", (e) => { why = e.message; }); child.unref();
+  return { failed: () => why };
+}
+
+const RELAY = readFileSync(new URL("./vm-relay.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n");   // VM 에 같이 보내는 중계
+const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+
+/** VM 에서 opencode-native 서버를 켜고 PC 라우터에 닿는지 보는 스크립트. 이미 켜져 있으면 그대로 둔다.
+ *  이 PC 의 비밀번호는 넣지 않는다. 끝까지 돌면 지문(stamp)을 남기고, 다음에 지문이 같으면 브리지가 이 스크립트를 건너뛴다.
+ *  browser: 이 PC 의 Chrome 을 쓰게 할지. 다른 기기에서 연 VM 이면 false */
+export function startScript({ config, gate = "http://192.0.2.1:8791/mcp", browser = true, guestPort = false }) {
+  const base = gate.replace(/\/mcp$/, "/router"), p = config.providers?.router;
+  const providers = p && { ...config.providers, router: { ...p, settings: { ...p.settings, baseURL: `${base}/v1` } } };
+  const own = { ...config, ...(providers && { providers }), mcp: { servers: guestPort ? { browse: { type: "local", command: ["__HOME__/bridge/browse", "mcp"], environment: { OPENCODE_BROWSER_PORT: "__PORT__", OPENCODE_BROWSER_AUTO_UPDATE: "off" } } } : browser ? { browse: { type: "remote", url: gate, oauth: false } } : {} } };
+  const url = own.providers?.router?.settings?.baseURL ?? "", mcp = Object.keys(own.mcp.servers)[0] ?? "";
+  const text = `#!/bin/sh
+# 브리지(ui/vm-opencode.mjs)가 만든다. SKILL 대화창이 쓸 opencode-native 서버를 켠다
+# 서버는 127.0.0.1:4097 에서 스냅샷에 든 비밀번호로 돌고, 4096 은 중계(vm-relay.mjs)가 받는다. 이 PC 의 비밀번호는 쓰지 않는다.
+# 스냅샷에 켜진 채 든 서버를 다시 켜지 않으므로, 이미 해 둔 준비(첫 질문 20초쯤)를 그대로 쓴다
+N=
+for d in "$HOME/.opencode/native" /home/user/.opencode/native; do [ -z "$N" ] && [ -x "$d/opencode-native" ] && N="$d/opencode-native"; done
+[ -n "$N" ] || { echo "VM: 모두의 GPT 프로그램을 찾지 못했습니다"; exit 1; }
+command -v node > /dev/null || { echo "VM: node 가 없습니다"; exit 1; }
+SID=$(command -v setsid)
+D="$HOME/.modu-relay"; mkdir -p "$D" && chmod 700 "$D" || exit 1
+( umask 077; [ -s "$D/inner" ] || od -An -N24 -tx1 /dev/urandom | tr -d ' \\n' > "$D/inner" ) || exit 1
+rm -f "$D/stamp" "$D/tool" "$D/pc" "$D/pc.new"   # pc: 예전에 넣던 이 PC 의 비밀번호
+IN=$(cat "$D/inner")
+W="$HOME/skill"; mkdir -p "$W" && cd "$W" || exit 1
+printf '%s\\n' ${quote(JSON.stringify(own, null, 1))} > "$D/opencode.json"
+${guestPort ? `sed -i "s|__HOME__|$HOME|; s|__PORT__|$RELAY_PORT|" "$D/opencode.json"
+` : ""}# 바뀌지 않았으면 건드리지 않는다. 바뀌었으면 켜져 있는 서버가 알아서 다시 읽는다
+NEW=; cmp -s "$D/opencode.json" opencode.json || { cp "$D/opencode.json" opencode.json.new && mv opencode.json.new opencode.json && NEW=1; }
+ask() { curl -s -m 20 -u "opencode:$1" "http://127.0.0.1:$2"; }
+code() { curl -s -m 10 -o /dev/null -w '%{http_code}' -u "opencode:$1" "http://127.0.0.1:$2/api/session/active"; }   # 4096 은 비밀번호를 보지 않는다
+pids() { for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q "$1" && basename $p; done; }
+stop() { for p in $(pids "$1"); do kill $p; done; }
+SERVE='[o]pencode.* serve .*409[67]'
+inner() { [ "$(code "$IN" 4097)" = 200 ]; }
+# 새 설정을 읽었는가: 모델 주소와 브라우저 도구
+loaded() { ask "$IN" 4097/api/provider | grep -qF '${url}' && { ask "$IN" 4097/api/mcp | grep -q '"name":"browse"'; [ $? = ${mcp ? 0 : 1} ]; }; }
+HAVE=
+if inner; then HAVE=1; elif [ -n "$(pids "$SERVE")" ]; then   # 바빠서 늦는 것일 수 있다
+  i=0; while [ $i -lt 5 ] && [ "$(code "$IN" 4097)" = 000 ] && [ -n "$(pids '[o]pencode.* serve .*4097')" ]; do sleep 1; i=$((i+1)); done; inner && HAVE=1
+fi
+if [ -n "$HAVE" ] && [ -n "$NEW" ]; then
+  i=0; until loaded; do i=$((i+1)); [ $i -ge 15 ] && { HAVE=; break; }; sleep 1; done
+  if [ -n "$HAVE" ]; then echo "VM: 새 설정을 읽음"; else echo "VM: 새 설정을 읽지 못해 다시 켭니다"; fi
+fi
+if [ -n "$HAVE" ]; then echo "VM: 이미 켜져 있음"; else
+  [ -n "$(pids "$SERVE")" ] && { stop "$SERVE"; sleep 2; }
+  OPENCODE_SERVER_PASSWORD="$IN" $SID nohup "$N" serve --hostname 127.0.0.1 --port 4097 > "$W/opencode.log" 2>&1 < /dev/null &
+  i=0; while [ $i -lt 60 ]; do sleep 2; inner && break; i=$((i+1)); done
+  if inner; then echo "VM: 켜짐"; else echo "VM: 켜지지 않음. 기록 끝부분:"; tail -n 5 "$W/opencode.log"; exit 1; fi
+fi
+cat > "$D/relay.new" <<'RELAY_END'
+${RELAY}RELAY_END
+if ! cmp -s "$D/relay.new" "$D/relay.mjs" || [ "$(code - 4096)" != 200 ]; then
+  stop '[m]odu-relay/relay.mjs'; mv "$D/relay.new" "$D/relay.mjs"
+  node --version > /dev/null 2>&1   # 처음이면 여기서 설치된다
+  $SID nohup node "$D/relay.mjs" "$D" > "$D/relay.log" 2>&1 < /dev/null &
+  i=0; while [ $i -lt 40 ]; do [ "$(code - 4096)" = 200 ] && break; sleep 0.5; i=$((i+1)); done
+  [ $i -lt 40 ] || { echo "VM: 중계가 켜지지 않음. 기록 끝부분:"; tail -n 5 "$D/relay.log"; exit 1; }
+fi
+rm -f "$D/relay.new" "$D/opencode.json"
+if curl -s -m 10 ${base}/health | grep -q ok; then printf '%s' '${mcp}' > "$D/tool"; echo '__STAMP__' > "$D/stamp"; echo "VM 준비 완료"; else echo "이 PC 의 라우터에 닿지 못했습니다. PC 에서 라우터(8787)를 켜 주세요"; exit 1; fi
+`;
+  return text.replace("__STAMP__", createHash("sha256").update(text).digest("hex"));
+}
+/** 준비 스크립트가 VM 에 남기는 지문 */
+export const stampOf = (script) => /echo '([0-9a-f]{64})' > "\$D\/stamp"/.exec(script)[1];

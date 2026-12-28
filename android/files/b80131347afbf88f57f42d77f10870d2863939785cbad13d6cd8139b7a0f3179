@@ -1,0 +1,145 @@
+// 브라우저 탭에 떠 있는 창(dialog)을 snapshot 출력에서 찾아 제목, 본문, 버튼을 그대로 뽑는다.
+// 모델이 옮겨 적은 글이 아니라 도구가 돌려준 원문만 쓴다.
+const plain = (s) => s.replace(/\\r?\\n|\\n/g, "\n").replace(/\\"/g, '"').replace(/\\u00a0|\u00a0/g, " ");
+const squash = (s) => s.replace(/\s+/g, " ").trim();
+const LINE = /^(\s*)- ([\w-]+)(?: "((?:[^"\\]|\\.)*)")?(?: \[(.*?)\])?/;
+
+// snapshot 은 긴 문단을 "앞부분..." 으로 자른다. 본문 읽기 출력에서 앞부분이 같은 줄을 찾아 전문으로 바꾼다
+function fullText(clipped, texts) {
+  const head = squash(clipped.replace(/(\.\.\.|…)$/, ""));
+  if (head.length < 20) return null;
+  for (let i = texts.length - 1; i >= 0; i--) for (const l of texts[i].split("\n")) {
+    const s = squash(l);
+    if (s.startsWith(head)) return s.replace(/"\s*}?\s*$/, "");
+  }
+  return null;
+}
+
+// 사이트가 올린 사진을 문제 삼은 문장. snapshot 의 창에는 빠져 있어 화면 글에서 찾는다. 창 비교(signature)에는 넣지 않는다
+const alertIn = (texts) => { for (const t of [...texts].reverse()) { const m = /(?:no face was|multiple faces were|more than one face was) detected[^\n".]*\./i.exec(t); if (m) return squash(m[0]); } return null; };
+
+/** 지금 떠 있는 창. 없으면 null. outputs 는 이 세션의 도구 출력(오래된 것부터). */
+export function parseDialog(outputs) {
+  const texts = outputs.map(plain);
+  let at = -1;
+  for (let i = texts.length - 1; i >= 0 && at < 0; i--) if (/\[ref=\w+/.test(texts[i])) at = i;
+  if (at < 0) return null;
+  // 그 뒤에 무언가를 눌렀으면 창이 이미 바뀌었을 수 있다
+  if (texts.slice(at + 1).some((t) => /"clicked":/.test(t))) return null;
+  const lines = texts[at].split("\n").map((l) => LINE.exec(l.replace(/^.*?"(?=- )/, ""))).filter(Boolean);
+  const start = lines.findLastIndex((m) => m[2] === "dialog" || m[2] === "alertdialog");
+  if (start < 0) return null;
+  const depth = lines[start][1].length, body = [], buttons = [], fields = [];
+  let title = lines[start][3] ?? "", complete = true, needsTab = false;
+  for (const [, pad, role, name = "", attrs = ""] of lines.slice(start + 1)) {
+    if (pad.length <= depth) break;
+    if (role === "button") { if (name && !/\bdisabled(?!=false)/.test(attrs)) buttons.push(name); else if (name) needsTab = true; }
+    else if (role === "textbox" && name && !/password|card|cvv|cvc|비밀번호|카드/i.test(name)) fields.push(name);   // 값은 그림으로 확인하고, 고칠 값은 대화창에서 받는다
+    else if (/^(textbox|checkbox|radio|combobox|switch|iframe|listbox)$/.test(role)) needsTab = true;   // 대화창에서 대신할 수 없다
+    else if (role === "heading" && (!title || squash(name) === squash(title))) title ||= name;
+    else if (name) {
+      const cut = /(\.\.\.|…)$/.test(name), full = cut ? fullText(name, texts) : name;
+      if (!full) complete = false;
+      body.push(full ?? name);
+    }
+  }
+  // 파일을 고르는 이름표(label)는 snapshot 에 버튼으로 나오지 않는다. 셀카 창이면 본문 글에서 찾아 버튼으로 보여 준다
+  if (/selfie/i.test(title)) {
+    const gallery = texts.slice(at).join("\n").split("\n").map(squash).find((l) => /^browse photo gallery$/i.test(l));
+    if (gallery && !buttons.some((b) => /gallery/i.test(b))) buttons.push(gallery);
+  }
+  if (!buttons.length) return null;
+  const alert = alertIn(texts.slice(at));
+  return { title: title || "안내", body, buttons: [...new Set(buttons)], complete, needsTab, fields, ...(alert && buttons.some((b) => /^i acknowledge$/i.test(b.trim())) ? { alert } : {}) };
+}
+
+// 사용자가 본 창과 지금 창이 같은지 비교하는 값 (잘린 정도는 달라도 된다)
+export const signature = (d) => d && (d.sig ?? JSON.stringify([d.title, d.buttons, d.body.map((t) => squash(t).slice(0, 60)), ...(d.fields?.length ? [d.fields] : [])]));
+
+// 버튼 옆에 붙일 안내: 진행하는 버튼과 그만두는 버튼
+export function hintOf(name) {
+  if (/cancel|exit|decline|disagree|취소|거부/i.test(name)) return "stop";
+  if (/confirm|continue|agree|accept|next|proceed|^ok$|^yes$|확인|계속|동의|다음/i.test(name)) return "go";
+  return "";
+}
+
+const ASIDE = /^(close|x|×|닫기|help|more info|learn more|what is this\??|back|previous|이전|뒤로)$|retake|rotate|try again|start over|remove|delete|clear|again|다시|삭제/i;
+const FORWARD = /^(add|upload|save|use|start|apply|ok|done|finish|submit|pay|yes)\b|추가|올리기|저장|시작|완료/i;
+/** 창의 버튼마다 안내를 붙인다. 진행하려면 눌러야 하는 버튼은 go(파란색)다. */
+export function hintsOf(buttons, alert = null) {
+  const h = Object.fromEntries(buttons.map((b) => [b, ASIDE.test(b.trim()) ? "" : hintOf(b)]));
+  // Yes/No 만 묻는 창은 사실대로 답할 질문일 수 있어 어느 쪽도 표시하지 않는다
+  if (buttons.some((b) => /^(yes|예)$/i.test(b.trim())) && buttons.some((b) => /^(no|아니요|아니오)$/i.test(b.trim()))) { for (const b of buttons) if (/^(yes|no|예|아니요|아니오)$/i.test(b.trim())) h[b] = ""; return h; }
+  // 사진을 이미 골랐으면(Upload To Application) 그 버튼만, 아직이면 찍기와 고르기를 파란색으로
+  const send = buttons.find((b) => /^(upload|add) to (my )?application$/i.test(b.trim()));
+  if (send) { h[send] = "go"; return h; }
+  // 올린 사진의 조건을 읽고 확인하는 창: 다시 고르기가 아니라 확인 버튼이 다음 단계다
+  const ack = buttons.find((b) => /^i acknowledge$/i.test(b.trim()));
+  if (ack) {   // 사이트가 사진을 문제 삼았으면 그대로 넘어가지 말고 다시 고르게 한다
+    if (!alert) h[ack] = "go"; else for (const b of buttons) if (/^choose from gallery$/i.test(b.trim())) h[b] = "go";
+    return h;
+  }
+  for (const b of buttons) if (/^(open camera|browse photo gallery)$/i.test(b.trim())) h[b] = "go";   // 둘 중 아무거나 골라도 진행된다
+  if (Object.values(h).includes("go")) return h;
+  const rest = buttons.filter((b) => !h[b] && !ASIDE.test(b.trim())), ahead = rest.filter((b) => FORWARD.test(b.trim()));
+  const one = ahead.length === 1 ? ahead[0] : rest.length === 1 ? rest[0] : null;
+  if (one) h[one] = "go";
+  return h;
+}
+
+const CONSENT = /agree|accept|certif|동의/i;
+// 가장 최근 snapshot 을 탭 제목(tab "...")별 구역으로 나눈다
+function sections(outputs) {
+  const texts = outputs.map(plain), at = texts.findLastIndex((t) => /\[ref=\w+/.test(t));
+  if (at < 0) return { texts, list: [], stale: true };
+  const list = [];
+  for (const raw of texts[at].split("\n")) {
+    const m = LINE.exec(raw.replace(/^.*?"(?=- )/, ""));
+    if (!m) continue;
+    const [, , role, name = "", attrs = ""] = m;
+    if (role === "tab") { list.push({ title: name, body: [], radios: [] }); continue; }
+    const s = list.at(-1);
+    if (!s || s.closed) continue;
+    if (role === "radio") s.radios.push({ name, ref: /ref=(\w+)/.exec(attrs)?.[1], open: /\bunchecked\b/.test(attrs) });
+    else if (s.radios.length) s.closed = true;
+    else if (role !== "button" && name) s.body.push(name);
+  }
+  return { texts, list: list.filter((s) => s.radios.length > 1 && s.radios.some((r) => CONSENT.test(r.name))), stale: texts.slice(at + 1).some((t) => /"clicked":/.test(t)) };
+}
+
+// 본문 읽기(innerText) 출력에서 약관 첫 문단부터 선택 항목 앞까지를 그대로 잘라 낸다
+function termsText(s, texts) {
+  const head = squash((s.body[0] ?? "").replace(/(\.\.\.|…)$/, "")).slice(0, 80);
+  if (head.length < 20) return null;
+  for (const t of [...texts].reverse()) for (let a = t.lastIndexOf(head); a >= 0; a = a ? t.lastIndexOf(head, a - 1) : -1) {
+    const b = t.indexOf(s.radios[0].name, a);
+    if (b < 0) continue;
+    const text = t.slice(a, b);
+    if (/^\s*- [\w-]+ "/m.test(text)) continue;   // snapshot 은 문단을 자르므로 전문이 아니다
+    const rest = squash(text);
+    if (s.body.every((p) => rest.includes(squash(p.replace(/(\.\.\.|…)$/, ""))))) return text.split(/\n+/).map(squash).filter(Boolean);
+  }
+  return null;
+}
+
+/** 이 약관에서 지금 선택된 항목의 이름. 없으면 null */
+export const chosenTerms = (outputs, title) => sections(outputs).list.find((s) => s.title === title)?.radios.find((r) => !r.open)?.name ?? null;
+/** 아직 고르지 않았거나 "아니오" 가 선택된 첫 약관(그대로는 다음으로 갈 수 없다). 사용자가 대화창에서 전문을 읽고 고르게 한다. 없으면 null. */
+export function parseTerms(outputs) {
+  const { texts, list, stale } = sections(outputs), s = stale ? null : list.find((x) => x.radios.every((r) => r.ref) && !x.radios.some((r) => !r.open && CONSENT.test(r.name)));
+  if (!s) return null;
+  const full = termsText(s, texts), buttons = s.radios.map((r) => r.name);
+  return { kind: "terms", title: s.title, body: full ?? s.body, buttons, complete: !!full, needsTab: false, chosen: s.radios.find((r) => !r.open)?.name ?? null,
+    refs: Object.fromEntries(s.radios.map((r) => [r.name, r.ref])), sig: JSON.stringify([s.title, buttons, s.body.map((t) => squash(t).slice(0, 60))]) };
+}
+/** 이 ref 가 약관의 선택 항목인가 (이미 고른 약관도 포함) */
+export const isTermsChoice = (ref, outputs) => sections(outputs).list.some((s) => s.radios.some((r) => r.ref === ref));
+
+/** 사용자가 LG 에게 맡긴 창이면 누를 버튼 이름. 지금은 VERIFY INFORMATION 의 CONFIRM & CONTINUE 하나뿐이다 */
+export const autoConfirm = (d) => (d && d.kind !== "terms" && /verify information/i.test(d.title ?? "") && (d.buttons ?? []).find((b) => /^confirm\s*&\s*continue$/i.test(b.trim()))) || null;
+
+/** 메일로 받은 인증 코드를 내는 버튼. "submit" 이 들어 있지만 신청서 제출이 아니다. 그 창의 그 버튼만이다 */
+export const isCodeSubmit = (d, name) => /^enter code$/i.test((d?.title ?? "").trim()) && /^submit code$/i.test(name.trim());
+
+/** LG 가 "브라우저 도구가 이 세션에 없다"고 답했는지. 도구가 붙지 않은 실행을 알아내 처음부터 다시 시킨다 */
+export const toolsMissing = (text = "") => /(브라우저|실행|화면)\s*(도구|수단|조작)[^\n]{0,60}(없|연결되지|연결되어 있지|쓸 수 없|사용할 수 없|할 수 없)/.test(text);

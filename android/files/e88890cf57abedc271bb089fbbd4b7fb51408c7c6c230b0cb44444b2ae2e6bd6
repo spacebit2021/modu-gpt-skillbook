@@ -1,0 +1,47 @@
+// 검색 엔진용 스킬 페이지를 만든다: node skillbook/build.mjs
+// 공개 주소가 있으면 SITE_URL=https://내도메인 을 주고 실행한다. canonical 과 sitemap 은 주소가 있어야 만들 수 있다.
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+const at = (p) => new URL(p, import.meta.url);
+const site = (process.env.SITE_URL ?? "").replace(/\/+$/, "");
+if (site && !/^https:\/\/[^/]+$/.test(site)) throw new Error("SITE_URL 은 https://도메인 형식이어야 합니다");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const skills = JSON.parse(readFileSync(at("skills.json"), "utf8"));
+for (const s of skills) {
+  const { title, description, notice, steps, official } = s.seo;
+  const url = site && `${site}/skillbook/${s.id}/`;
+  const ld = { "@context": "https://schema.org", "@type": "WebPage", name: title, description, inLanguage: "ko", ...(url && { url }), isPartOf: { "@type": "WebSite", name: "모두의 쥐피티", ...(site && { url: site + "/" }) } };
+  mkdirSync(at(`${s.id}/`), { recursive: true });
+  writeFileSync(at(`${s.id}/index.html`), `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(description)}">
+${url ? `<link rel="canonical" href="${esc(url)}">\n<meta property="og:url" content="${esc(url)}">\n` : ""}<meta property="og:type" content="website">
+<meta property="og:site_name" content="모두의 쥐피티">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
+<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, "\\u003c")}</script>
+<style>body{max-width:680px;margin:40px auto;padding:0 18px;font:16px/1.7 system-ui,"Malgun Gothic",sans-serif;color:#222}h1{font-size:26px}.notice{background:#fff6e0;padding:10px 14px;border-radius:8px}</style>
+</head>
+<body>
+<main>
+<h1>${esc(s.title)}</h1>
+<p>${esc(description)}</p>
+<p class="notice">${esc(notice)} 공식 신청: <a href="${esc(official)}">${esc(official)}</a></p>
+<h2>진행 순서</h2>
+<ol>
+${steps.map((t) => `<li>${esc(t)}</li>`).join("\n")}
+</ol>
+<p><a href="/skillbook/index.html#${esc(s.id)}-steps">스킬북에서 원본 보기</a> · <a href="/web/index.html">모두의 쥐피티 열기</a></p>
+</main>
+</body>
+</html>
+`);
+}
+writeFileSync(at("robots.txt"), `User-agent: *\nDisallow: /skillbook/esta-log.md\n${site ? `Sitemap: ${site}/sitemap.xml\n` : ""}`);
+if (site) writeFileSync(at("sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${["/skillbook/index.html", ...skills.map((s) => `/skillbook/${s.id}/`)].map((p) => `<url><loc>${site}${p}</loc></url>`).join("\n")}\n</urlset>\n`);
+else rmSync(at("sitemap.xml"), { force: true });
+console.log(`${skills.length}개 페이지 생성${site ? ` (${site})` : " (SITE_URL 없음: canonical, sitemap 생략)"}`);

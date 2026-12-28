@@ -1,0 +1,53 @@
+// LG 를 거치지 않고 지금 탭을 직접 읽는다. 누르거나 입력하는 일은 coderun.mjs 가 허용 검사를 거친 뒤에만 이 연결로 부른다.
+// opencode 와 같은 방법(browse.exe mcp)으로 연결하고, 한 번 읽을 때마다 띄웠다 끝낸다.
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const BROWSE = process.env.BROWSE_CLI ?? join(homedir(), ".local", "bin", "browse.exe");
+/** calls: [[도구 이름, 인자, { soft }], ...] 를 차례로 부르고 결과의 content 배열들을 돌려준다. soft 인 도구는 실패해도 failed 를 달고 넘어간다. 오류에는 끝낸 개수(done)를 단다 */
+export function callBrowse(calls, { ms = 12000, start = () => spawn(BROWSE, ["mcp"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true }) } = {}) {
+  return new Promise((resolve, reject) => {
+    const p = start(), out = [];
+    let buf = "", ended = false;
+    const end = (err) => { if (ended) return; ended = true; clearTimeout(timer); try { p.stdin.end(); } catch {} p.kill(); err ? reject(Object.assign(err, { done: out.length })) : resolve(out); };
+    const timer = setTimeout(() => end(new Error("탭 읽기 시간 초과")), ms);
+    const say = (o) => p.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...o }) + "\n");
+    const next = () => { const c = calls[out.length]; c ? say({ id: out.length + 1, method: "tools/call", params: { name: c[0], arguments: c[1] } }) : end(); };
+    p.on("error", end); p.on("exit", () => end(new Error("browse 가 끝남"))); p.stdin.on("error", end);
+    p.stdout.setEncoding("utf8");
+    p.stdout.on("data", (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf("\n")) >= 0;) {
+        const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        let m; try { m = JSON.parse(l); } catch { continue; }
+        if (m.id === undefined || m.method) continue;
+        if (m.error || m.result?.isError) {
+          const why = String(m.error?.message ?? m.result.content?.[0]?.text ?? "browse 오류").slice(0, 200);
+          if (m.id === 0 || !calls[out.length][2]?.soft) return end(Object.assign(new Error(why), { tool: true }));
+          out.push(Object.assign([{ type: "text", text: `Error: ${why}` }], { failed: true })); next(); continue;
+        }
+        if (m.id === 0) say({ method: "notifications/initialized" }); else out.push(m.result.content ?? []);
+        next();
+      }
+    });
+    say({ id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "modu-bridge", version: "1" } } });
+  });
+}
+
+const textIn = (c) => (c ?? []).filter((x) => x.type === "text").map((x) => x.text).join("\n");
+/** 도구 결과를 LG 의 도구 기록과 같은 모양으로 바꾼다. 그래서 팝업을 만드는 코드가 그대로 읽는다 */
+export function shapeOf([snapC, bodyC, choiceC, labelC, shotC]) {
+  const snap = textIn(snapC), json = (t) => { try { return JSON.parse(t); } catch { return t; } };
+  const files = [...(labelC ?? []), ...(shotC ?? [])].filter((x) => x.type === "image").map((x) => ({ type: "file", mime: x.mimeType, uri: `data:${x.mimeType};base64,${x.data}` }));
+  const labels = json(textIn(labelC)), choices = json(textIn(choiceC));
+  return {
+    outputs: [JSON.stringify({ snap, text: json(textIn(bodyC)) })],
+    contents: [[{ type: "text", text: JSON.stringify({ labels, choices }) }, ...files]],
+    heading: /- heading "([^"]+)" \[level=1/.exec(snap)?.[1] ?? "",
+    home: /- button "Start New Individual Application"/i.test(snap),
+  };
+}
+/** pics: false 면 사진 없이 글만 읽는다(누르기 직전에 다시 확인할 때) */
+export const readTab = async (tab, choices, { pics = true, ...opt } = {}) => shapeOf(await callBrowse([["snapshot", { tab }], ["eval", { tab, expression: "document.body.innerText" }], ["eval", { tab, expression: choices }],
+  ...(pics ? [["screenshot", { tab, labels: true }], ["screenshot", { tab, format: "jpeg", quality: 70 }]] : [])], opt));

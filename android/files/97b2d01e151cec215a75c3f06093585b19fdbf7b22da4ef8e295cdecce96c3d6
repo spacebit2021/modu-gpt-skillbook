@@ -1,0 +1,40 @@
+// 신청서 질문의 쉬운 한글 설명. 영어 질문 아래에 보여 준다. 뜻을 풀 뿐이고 어느 답을 고르라고 하지 않는다.
+const HELP = [
+  [/^i, the applicant, hereby certify/i, "아래 전문을 읽고 골라 주세요. 요약: (1) ESTA 로 여행하는 동안 미국 입국 심사관의 결정에 재심이나 이의를 요구할 권리를 포기합니다(망명 신청은 예외). (2) 입국할 때 지문과 사진을 내는 것으로 그 포기를 다시 확인합니다. (3) 모든 질문을 읽고 이해했으며, 답이 아는 한 사실임을 서약합니다."],
+  [/certify that this address/i, "ESTA 가 미국 내 주소를 실제 주소로 찾지 못해 묻는 것입니다. UNKNOWN 이라고 적으면 이렇게 나옵니다. '예' 를 고르면 적은 내용이 맞다고 미국 정부에 확인하는 것이고, 모두의 쥐피티가 확인란을 체크한 뒤 NEXT 를 누릅니다."],
+  [/^family name$/i, "여권에 적힌 영문 성을 그대로 적으세요."], [/^first \(given\) name$/i, "여권에 적힌 영문 이름을 그대로 적으세요."],
+  [/^passport number/i, "여권 사진 면의 여권 번호입니다."], [/^issuance date/i, "여권을 발급받은 날짜입니다. 여권의 '발급일'을 보세요."], [/^expiration date/i, "여권의 '기간 만료일'입니다."],
+  [/^national identification number/i, "우리나라에서는 주민등록번호를 말합니다."], [/^city of birth/i, "태어난 도시를 영문으로 적으세요. 예: SEOUL"], [/^country of birth/i, "태어난 나라입니다."],
+  [/^are you now, a citizen/i, "지금 한국 말고 다른 나라 국적도 가지고 있나요?"], [/^have you ever been a citizen/i, "예전에 다른 나라 국적을 가진 적이 있나요?"], [/^e-?mail address/i, "인증 코드와 결과 안내를 받을 이메일입니다."],
+  [/^are you a member of the cbp global entry/i, "미국의 빠른 입국 심사 프로그램(Global Entry, NEXUS, SENTRI)에 가입한 회원인가요?"],
+  [/^are you known by any other names/i, "여권 이름 말고 다른 이름(개명 전 이름, 결혼 전 성, 별명 등)이 있나요?"],
+  [/^have you ever been issued a passport or national identity card/i, "한국 말고 다른 나라에서 여행에 쓰는 여권이나 신분증을 받은 적이 있나요?"],
+  [/^address line 1/i, "지금 사는 집 주소입니다. 도로명과 건물 번호를 영문으로 적으세요. 예: 123 Teheran-ro"], [/^city$/i, "지금 사는 도시(구, 시)를 영문으로 적으세요. 예: GANGNAM-GU"], [/^state\/province/i, "지금 사는 시나 도를 영문으로 적으세요. 예: SEOUL"], [/^country$/i, "지금 사는 나라입니다."],
+  [/^telephone type/i, "전화 종류입니다. Home 집, Work 직장, Mobile 휴대폰, Other 기타"], [/^country code/i, "전화의 국가 번호입니다. 한국은 +82 이고, '대한민국'이라고 적으면 됩니다."], [/^phone number/i, "연락받을 전화번호를 숫자만 적으세요."],
+  [/^parents (\d) family name/i, "부모님 중 한 분의 성을 영문으로 적으세요. 모르면 UNKNOWN 이라고 적습니다."], [/^parents (\d) first/i, "같은 번호 부모님의 이름을 영문으로 적으세요. 모르면 UNKNOWN 이라고 적습니다."],
+  [/^do you have a current or previous employer/i, "지금 다니는 직장이 있거나, 예전에 다닌 직장이 있나요?"], [/employer name/i, "직장(회사) 이름을 영문으로 적으세요."], [/^job title/i, "직장에서 맡은 일이나 직책을 영문으로 적으세요."],
+  [/occurring in transit to another country/i, "미국은 경유만 하고 다른 나라로 가는 여행인가요?"],
+  [/physical or mental disorder/i, "질문에 적힌 신체나 정신 질환, 약물 남용이나 중독, 또는 전염병에 해당하는 것이 있나요?"],
+  [/arrested or convicted/i, "재산에 큰 피해를 주거나 다른 사람, 정부 기관에 심각한 해를 끼친 범죄로 체포되거나 유죄 판결을 받은 적이 있나요?"],
+  [/violated any law related to possessing/i, "불법 약물을 가지거나 쓰거나 나눠 주는 것과 관련된 법을 어긴 적이 있나요?"],
+  [/terrorist activities/i, "테러, 간첩 활동, 파괴 활동, 집단 학살에 참여하려 하거나 참여한 적이 있나요?"],
+  [/fraud or misrepresented/i, "본인이나 다른 사람의 비자를 받거나 미국에 들어가려고 속이거나 거짓으로 말한 적이 있나요?"],
+  [/seeking employment in the united states/i, "지금 미국에서 일자리를 구하고 있거나, 허가 없이 미국에서 일한 적이 있나요?"],
+  [/denied a u\.?s\.? visa/i, "지금 또는 예전 여권으로 미국 비자를 거절당했거나, 입국을 거부당하거나 입국 신청을 취소한 적이 있나요?"],
+  [/stayed in the united states longer/i, "미국 정부가 허가한 기간보다 더 오래 미국에 머문 적이 있나요?"],
+  [/traveled to, or been present in/i, "질문에 적힌 나라에, 적힌 날짜 이후에 간 적이 있거나 머문 적이 있나요?"],
+];
+// 직장 구역에도 집 주소와 이름이 같은 칸이 있다. 집이 아니라 직장 것임을 알려 준다
+const JOB_HELP = [[/^address line 1/i, "직장(회사) 주소입니다. 한글로 적어도 영문으로 바뀝니다."], [/^city$/i, "직장이 있는 도시(구, 시)입니다."], [/^state\/province/i, "직장이 있는 시나 도입니다. 예: SEOUL"], [/^country$/i, "직장이 있는 나라입니다."], [/^country code/i, "직장 전화의 국가 번호입니다. 한국이면 '대한민국'이라고 적으세요."], [/^phone number/i, "직장 전화번호를 숫자만 적으세요."], [/^telephone type/i, "직장 전화의 종류입니다."]];
+// 신청자가 아닌 사람이나 장소를 묻는 구역. 본인 것으로 잘못 적지 않게 누구 것인지 먼저 밝힌다
+export const OTHERS = [
+  [/emergency/i, "비상 연락처", "급한 일이 생겼을 때 연락할 다른 사람"],
+  [/point of contact/i, "미국 내 연락처", "미국에서 연락할 사람이나 숙소, 회사"],
+  [/address while in|while in the (us|u\.s|united states)/i, "미국 체류지", "미국에서 머물 곳"],
+];
+const PART = [[/^family name/i, "의 영문 성입니다."], [/^first/i, "의 영문 이름입니다."], [/^name/i, "의 영문 이름입니다."], [/^e-?mail/i, "의 이메일입니다."], [/^country code/i, "의 전화 국가 번호입니다. 한국 번호면 '대한민국', 미국 번호면 'UNITED STATES' 라고 적으세요."], [/^phone number/i, "의 전화번호입니다. 숫자만 적으세요."],
+  [/^address line 1/i, "의 주소입니다. 영문으로 적으세요."], [/^address line 2|^apartment/i, "의 나머지 주소입니다."], [/^city/i, "의 도시입니다. 예: LOS ANGELES"], [/^state/i, "의 주입니다. 예: CALIFORNIA"], [/^zip/i, "의 우편번호입니다."], [/^country/i, "의 나라입니다."]];
+export const whoOf = (section) => OTHERS.find(([r]) => r.test(section));
+/** "EMPLOYMENT INFORMATION 2 City" → { section, base: "City" }. 부모 칸은 번호가 뜻이 있어 그대로 둔다 */
+export function splitLabel(label) { const m = /^((?!PARENTS)[A-Z][A-Z0-9 /().,'-]*[A-Z).]) \d+ (.+)$/.exec(label); return m ? { section: m[1], base: m[2] } : { section: "", base: label }; }
+export const helpOf = (label) => { const { section, base } = splitLabel(label), who = whoOf(section), part = who && PART.find(([r]) => r.test(base)); if (part) return `${who[2]}${part[1]}`; const find = (list) => list.find(([r]) => r.test(base))?.[1]; return (/employment/i.test(section) && find(JOB_HELP)) || find(HELP) || null; };

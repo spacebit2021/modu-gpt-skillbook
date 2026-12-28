@@ -1,0 +1,25 @@
+// VM 을 새로 켜면 VM 안의 세션이 사라진다(휴대폰은 메모리가 모자라면 VM 탭을 닫는다). 같은 번호로 다시 만들고 보냈던 말을 넣어, 하던 일을 이어 간다.
+// 보냈던 말은 메모리에만 둔다. 파일로 남기지 않는다.
+export const ASK_ALL = [{ action: "*", resource: "*", effect: "ask" }];   // 셸과 파일 작업도 묻게 한다. 다시 만든 세션도 똑같아야 한다
+const gone = (e) => / → HTTP 404$/.test(e?.message ?? "");
+/** send(vm, method, path, body, ms): 요청을 보낸다. where(sid): 되살릴 수 있는 VM 의 값, 아니면 false */
+export function reviver(send, where, { keep = 20, log = () => {} } = {}) {
+  const said = new Map(), busy = new Map();   // sid → 보낸 말들, sid → 되살리는 중
+  const revive = (sid) => busy.get(sid) ?? busy.set(sid, (async () => {
+    const vm = where(sid), at = `/api/session/${sid}`;
+    try { await send(vm, "GET", at); return false; } catch (e) { if (!gone(e)) throw e; }   // 세션은 있다. 다른 것이 없다는 404 였다
+    log(`모쥐 가 새로 켜져 세션을 다시 만듭니다: ${sid}`);
+    const made = await send(vm, "POST", "/api/session", { id: sid, title: "bridge (다시 만듦)", permissions: ASK_ALL });
+    if (made?.data?.id !== sid) throw new Error("모쥐 가 새로 켜져 하던 일을 이어 갈 수 없습니다. 처음부터 다시 실행해 주세요.");
+    for (const text of said.get(sid)) await send(vm, "POST", `${at}/prompt`, { text, resume: false });
+    return true;
+  })().finally(() => busy.delete(sid))).get(sid);
+  return async (sid, method, path, body, ms) => {
+    const vm = where(sid), go = () => send(vm, method, path, body, ms), note = method === "POST" && path === `/api/session/${sid}/prompt`;
+    let r;
+    try { await busy.get(sid); r = await go(); }
+    catch (e) { if (!vm || !gone(e) || !said.has(sid) || !await revive(sid)) throw e; r = await go(); }
+    if (vm && note) { const list = said.get(sid) ?? []; said.delete(sid); said.set(sid, [...list, body.text]); if (said.size > keep) said.delete(said.keys().next().value); }
+    return r;
+  };
+}

@@ -1,0 +1,31 @@
+// 자기 키가 없는 외부 사용자는 공용 키(.env)로 하루에 정한 수만큼만 보낸다 (다른 기기 1개, 127.0.0.1 로 연 이 PC 10개).
+// 접속 주소는 저장하지 않고, 날마다 바뀌는 소금을 넣은 해시만 남긴다.
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const kstDay = (now) => new Date(now + 9 * 3600e3).toISOString().slice(0, 10);   // 한국 시각 자정에 새로 센다
+
+// 프록시가 같은 PC 에 있으면 접속 주소가 모두 127.0.0.1 이다. 이때는 가장 가까운 프록시가 적은 마지막 값을 쓴다
+// (앞쪽 값은 사용자가 꾸며 보낼 수 있다)
+export function visitor(req) {
+  const ip = req.socket.remoteAddress ?? "";
+  if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip)) return ip;
+  return String(req.headers["x-forwarded-for"] ?? "").split(",").at(-1).trim() || ip;
+}
+
+export function makeGuestLimit(file, now = Date.now) {
+  let st = null;
+  try { st = JSON.parse(readFileSync(file, "utf8")); } catch {}
+  const today = () => { const day = kstDay(now()); if (st?.day !== day || !st.salt || !Array.isArray(st.used)) st = { day, salt: randomBytes(16).toString("hex"), used: [] }; };
+  const idOf = (who) => createHash("sha256").update(st.salt + who).digest("hex"), count = (id) => st.used.filter((u) => u === id).length;
+  // 남았으면 true 를 돌려주며 바로 쓴 것으로 적는다. 동시에 두 번 와도 정한 수만 통과한다
+  function claim(who, max = 1) {
+    today(); const id = idOf(who);
+    if (count(id) >= max) return false;
+    st.used.push(id);
+    writeFileSync(file, JSON.stringify(st));
+    return true;
+  }
+  claim.left = (who, max = 1) => { today(); return Math.max(0, max - count(idOf(who))); };
+  return claim;
+}
