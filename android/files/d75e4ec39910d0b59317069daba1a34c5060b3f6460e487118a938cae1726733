@@ -17,6 +17,27 @@ function hold() {
   const on = () => { if (a.paused) a.play().catch(() => {}); }; for (const e of ["pointerup", "keydown"]) addEventListener(e, on, true);
 }
 
+/* 같은 와이파이에 있는 PC 의 Chrome 에서 스킬을 돌린다 (app/node/pclink.mjs). 말은 이 대화창에서 하고, PC 에는 OpenCode Browse 확장만 있으면 된다 */
+addEventListener("DOMContentLoaded", () => {
+  const at = document.getElementById("skillTools"); if (!at || !window.MODU_G) return;
+  const el = (tag, o = {}, ...kids) => { const { style, ...rest } = o, e = Object.assign(document.createElement(tag), rest); if (style) e.style.cssText = style; e.append(...kids); return e; }, big = "font-size:20px;padding:12px 16px;margin:6px 6px 0 0", strong = (t, size) => el("div", { textContent: t, style: `font-size:${size}px;font-weight:bold;overflow-wrap:anywhere;user-select:all` });
+  const said = el("p", { style: "font-weight:bold" }), how = el("div"), list = el("div"), go = el("button", { type: "button", style: big, textContent: "PC 연결 켜기" }), more = el("button", { type: "button", style: big }), off = el("button", { type: "button", className: "gray", style: big, textContent: "끄기" }), x = el("button", { type: "button", className: "gray", style: big, textContent: "닫기" });
+  said.setAttribute("role", "status"); const d = el("dialog", { id: "pcDlg", style: "width:min(560px,94vw);font-size:20px;line-height:1.5" }, el("h2", { textContent: "PC 의 Chrome 에서 실행하기" }), said, how, list, go, more, off, x); d.setAttribute("aria-label", "PC 연결"); document.body.append(d);
+  const b = el("button", { id: "pcOpen", type: "button", className: "gray", textContent: "PC 연결" }); let timer = 0, last = "";
+  const call = (what) => fetch(`/pc/${what}`, { method: "POST" }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); show(j); }).catch((e) => { said.textContent = e.message; });
+  function show(s) {
+    b.textContent = !s.open ? "PC 연결" : s.connected ? "PC 연결됨" : "PC 기다림"; const now = JSON.stringify([s.open, s.connected, s.address, s.code?.text, s.wrong, s.pcs]); if (now === last) return; last = now;
+    said.textContent = s.connected ? `PC 의 Chrome 에 연결됐습니다. 이제 스킬은 PC 에서 열립니다.` : s.wrong ? "번호가 맞지 않습니다. 새 번호를 받아 다시 넣어 주세요." : s.open && !s.code ? "전에 연결한 PC 를 기다리는 중입니다. PC 의 Chrome 을 켜 주세요." : "";
+    go.hidden = s.open; off.hidden = !s.open; more.hidden = !s.open || s.connected; more.textContent = s.code ? "새 번호 받기" : "다른 PC 연결하기";
+    const store = el("a", { href: "https://chromewebstore.google.com/detail/opencode-browse/mfnicocicmmlkpjnaffgihfjhdgjkdjg", target: "_blank", rel: "noopener noreferrer", textContent: "OpenCode Browse" });
+    how.replaceChildren(...(s.connected ? [] : s.code ? [el("ol", { style: "padding-left:1.3em" }, el("li", {}, "PC 의 Chrome 에 ", store, " 확장을 넣습니다. 이미 있으면 넘어갑니다."), el("li", {}, "확장의 Options 를 열고 맨 아래 Advanced 를 누릅니다."), el("li", {}, "Relay address 에 넣습니다.", strong(s.address, 26)), el("li", {}, "Pairing code 에 넣고 Connect 를 누릅니다.", strong(s.code.text, 38))), el("p", { textContent: "번호는 5분 동안 한 번만 쓸 수 있습니다. 다른 사람에게 알려 주지 마세요." })]
+      : s.open ? [el("p", {}, "확장에 넣은 주소가 아래와 다르면 고쳐 주세요.", strong(s.address, 24))] : [el("p", { textContent: "말은 휴대폰에서 하고, ESTA 같은 스킬은 PC 의 Chrome 에서 열립니다. 휴대폰과 PC 를 같은 와이파이에 연결해 주세요. 카페처럼 여럿이 쓰는 와이파이에서는 켜지 마세요. 휴대폰과 PC 사이에 오가는 내용은 따로 암호화되지 않습니다." })]));
+    list.replaceChildren(...s.pcs.map((p) => el("div", {}, `짝지은 PC: ${p.name} `, el("button", { type: "button", className: "gray", textContent: "끊기", style: "font-size:18px;padding:8px 14px", onclick: () => call("remove/" + p.id) }))));
+  }
+  go.onclick = () => call("open"); more.onclick = () => call("new"); off.onclick = () => call("close"); x.onclick = () => d.close(); b.onclick = () => { d.showModal(); call("state"); }; at.append(" ", b);   // SKILL 을 골랐을 때 그 아래에 보인다
+  call("state"); timer = setInterval(() => { if (!document.hidden && (d.open || b.textContent !== "PC 연결")) call("state"); }, 2000);
+});
+
 /* 그래도 탭이 끝났으면 대화를 되살린다. 이 탭의 sessionStorage 에만 두므로 탭을 닫으면 사라진다 */
 function keep() {
   const chat = document.getElementById("chat"), msg = document.getElementById("msg"), KEY = "modu-chat"; if (!chat || !msg) return;
@@ -51,7 +72,7 @@ function keep() {
   .m small { display: block; color: #667; }
   .row { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #eee; align-items: center; flex-wrap: wrap; }
   input, textarea { width: 100%; padding: 8px; font: inherit; border: 1px solid #ccc; border-radius: 6px; }
-  #say { flex: 1; width: auto; height: 60px; resize: none; }
+  #say { flex: 1 1 260px; width: auto; height: 60px; resize: none; }
   label { display: block; margin-bottom: 10px; font-weight: 600; } label span { font-weight: 400; color: #667; font-size: 12.5px; }
   label input, label textarea { font-weight: 400; margin-top: 3px; } label textarea { resize: vertical; }
   fieldset { border: 1px solid #ccc; border-radius: 6px; margin: 0 0 10px; padding: 8px 12px; } legend { font-weight: 600; } legend span { font-weight: 400; color: #667; font-size: 12.5px; }
@@ -70,12 +91,12 @@ function keep() {
 </style>
 </head>
 <body>
-<header><b>스킬 제작 v2</b><label id="whichBox">만들 스킬 <select id="which"><option value="">새 스킬</option><option value="esta">ESTA</option></select></label><span>제작과 버그 고치기는 Claude, 실행은 대화창의 모두의 쥐피티가 합니다</span><a href="/web/index.html">모두의 쥐피티 대화창</a></header>
+<header><b>스킬 제작 v2</b><label id="whichBox">만들 스킬 <select id="which"><option value="">새 스킬</option><option value="esta">ESTA</option></select></label><label>만드는 AI <select id="by"><option value="chatgpt">ChatGPT (기본)</option><option value="exaone">모두의 AI</option><option value="mix">섞어 쓰기: 모두의 AI 초안 → ChatGPT 검토</option></select></label><span>실행은 대화창의 모두의 쥐피티가 합니다</span><a href="/web/index.html">모두의 쥐피티 대화창</a></header>
 <main>
   <section aria-label="제작 대화">
     <h2>제작 대화창</h2>
     <div id="talk" aria-live="polite"></div>
-    <form id="form" class="row"><textarea id="say" aria-label="만들 스킬 설명" placeholder="예: 기상청에서 내일 서울 날씨를 읽어 알려주는 스킬 (Enter 전송, Shift+Enter 줄바꿈)"></textarea><button id="send">보내기</button><button id="fromLog" type="button" class="gray">모두의 쥐피티 실행 기록 보고 고치기</button><button id="fixSend" type="button" class="gray" title="위 칸에 적은 버그를 Claude 가 프로그램 코드에서 찾아 고칩니다">🔧 프로그램 버그 고치기</button></form>
+    <form id="form" class="row"><textarea id="say" aria-label="만들 스킬 설명" placeholder="예: 기상청에서 내일 서울 날씨를 읽어 알려주는 스킬 (Enter 전송, Shift+Enter 줄바꿈)"></textarea><button id="send">보내기</button><button id="fromLog" type="button" class="gray">모두의 쥐피티 실행 기록 보고 고치기</button><button id="fixSend" type="button" class="gray" title="위 칸에 적은 버그를 위에서 고른 AI 가 프로그램 코드에서 찾아 고칩니다">🔧 프로그램 버그 고치기</button></form>
   </section>
   <section aria-label="스킬 초안">
     <h2>스킬 초안 (직접 고쳐도 됩니다)</h2>
@@ -83,10 +104,10 @@ function keep() {
       <li><b>탭 변화 알아채기</b>: 사이트 탭에서 직접 올리거나 눌러도 대화창이 F5 없이 새 화면을 보여 줍니다.</li>
       <li><b>모두의 쥐피티 개입</b>: 코드가 모르는 화면이거나 적은 답이 칸에 맞지 않으면 모두의 쥐피티가 보고 돕습니다. 동의, 제출, 결제는 누르지 않습니다.</li>
       <li><b>실행 순서</b>: 사이트를 여는 순서를 스킬 안에 글로 둡니다. 만든 스킬은 한 번 성공하면 자동으로 저장되어, 다음부터 모두의 쥐피티 없이 엽니다. ESTA 순서는 왼쪽 제작 대화로도 고칩니다.</li>
-      <li><b>테스트 벡터</b>: 스킬을 만들 때 Claude 가 지어낸 답과 기대 결과도 만들고, 바로 돌려 통과했는지 보여 줍니다.</li>
-      <li><b>기존 스킬과 대조</b>: ESTA 사이트를 쓰는 새 스킬은 약관, 여권, 셀카, 검토 기능을 물려받고, 기존 ESTA 와 견주어 빠진 것을 Claude 에게 되먹입니다.</li>
+      <li><b>테스트 벡터</b>: 스킬을 만들 때 AI 가 지어낸 답과 기대 결과도 만들고, 바로 돌려 통과했는지 보여 줍니다.</li>
+      <li><b>기존 스킬과 대조</b>: ESTA 사이트를 쓰는 새 스킬은 약관, 여권, 셀카, 검토 기능을 물려받고, 기존 ESTA 와 견주어 빠진 것을 AI 에게 되먹입니다.</li>
       <li><b>연습 사이트</b>: 스킬을 저장하면 물어볼 정보와 테스트 벡터로 연습 사이트가 자동으로 생깁니다. 진짜로 끝까지 마치면 그때 본 화면(칸 이름, 보기, 창 제목)으로 이 PC 안의 연습 사이트를 자동으로 새로 만듭니다. 적은 값은 모으지 않습니다. 스킬북의 ▶ 연습 버튼으로 진짜 사이트에 아무것도 보내지 않고 처음부터 끝까지 해 볼 수 있습니다.</li>
-      <li><b>프로그램 버그 고치기</b>: 제작 대화창에 버그를 적고 🔧 버튼을 누르면 Claude 가 코드 복사본을 고치고 시험합니다. 바뀐 곳을 보고 적용을 누르면 브리지를 다시 켜고, 켜지지 않으면 자동으로 되돌립니다. Claude 로그인이 없으면 모두의 쥐피티가 고칩니다. 한 번에 5~20분쯤 걸리고 어려운 버그는 못 고칠 수 있어, 로그인을 권합니다.</li>
+      <li><b>프로그램 버그 고치기</b>: 제작 대화창에 버그를 적고 🔧 버튼을 누르면 위에서 고른 AI 가 코드 복사본을 고치고 시험합니다. 바뀐 곳을 보고 적용을 누르면 브리지를 다시 켜고, 켜지지 않으면 자동으로 되돌립니다. 섞어 쓰기를 골라도 고치는 일은 ChatGPT 가 하고, ChatGPT 로그인이 없으면 모두의 쥐피티가 고칩니다. 한 번에 5~20분쯤 걸리고 어려운 버그는 못 고칠 수 있어, 로그인을 권합니다.</li>
       <li><b>국가 번호 고르기</b>: +82 나 전화번호 전체를 적어도 나라를 알아서 고릅니다.</li>
       <li><b>실행 동영상</b>: 성공한 실행의 화면을 이어 붙여 동영상으로 만듭니다.</li>
     </ul></details>
@@ -116,14 +137,17 @@ function keep() {
       <span>로그인, 약관 동의, 최종 제출, 결제는 어떤 스킬에서도 사용자가 직접 합니다.</span>
     </div>
     <div id="testArea"><b>테스트 벡터</b> <span>지어낸 값으로 코드만 시험합니다. 사이트에는 접속하지 않습니다</span>
-      <div><button id="testRun" type="button" class="gray">테스트 돌리기</button> <button id="testMake" type="button" class="gray">Claude 에게 만들게 하기</button> <button id="testFix" type="button" hidden>빠지거나 실패한 것 Claude 에게 되먹이기 (최대 3번)</button> <span id="testMsg" role="status"></span></div>
+      <div><button id="testRun" type="button" class="gray">테스트 돌리기</button> <button id="testMake" type="button" class="gray">AI 에게 만들게 하기</button> <button id="testFix" type="button" hidden>빠지거나 실패한 것 AI 에게 되먹이기 (최대 3번)</button> <span id="testMsg" role="status"></span></div>
       <details id="gapBox" hidden><summary id="gapSum"></summary><ul id="gapList"></ul></details><details id="testBox" hidden><summary>결과 보기</summary><table><thead><tr><th>결과</th><th>시험</th><th>기대</th><th>실제</th></tr></thead><tbody id="testRows"></tbody></table></details></div>
+    <div id="missArea" hidden><b>실행 중 오류 <span id="missN"></span></b> <span>실행하다 난 오류가 여기에 쌓입니다. 제작 대화를 할 때 AI 도 함께 보고, 스킬을 끝까지 마치면 한꺼번에 보냅니다(허락한 경우)</span>
+      <pre id="missLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto"></pre>
+      <div><button id="missFix" type="button">AI 에게 고치게 하기</button> <button id="missClear" type="button" class="gray">지우기</button> <span id="missMsg" role="status"></span></div></div>
     <div class="row" id="manualRow" hidden><b>사용 설명서</b><a id="mView" target="_blank" rel="noopener">보기</a><a id="mPdf" target="_blank" rel="noopener">PDF 받기</a><a id="mVideo" target="_blank" rel="noopener">동영상 받기</a><label id="mOnBox" hidden><input type="checkbox" id="mOn"> 실행하면서 화면 찍기</label></div>
     <div class="row"><button id="save" type="button">스킬 저장</button><button id="over" type="button" hidden>기존 스킬에 덮어쓰기</button><button id="run" type="button" class="gray" hidden>대화창에서 실행</button><button id="drill" type="button" class="gray" hidden>연습하기</button><button id="fresh" type="button" class="gray">새로 만들기</button><span id="msg" role="status"></span></div>
   </section>
 </main>
 <script>
-const BRIDGE = "http://127.0.0.1:8790", $ = (id) => document.getElementById(id);
+const BRIDGE = `http://${location.hostname}:8790`, $ = (id) => document.getElementById(id);
 const ONE = ["title", "id", "desc"], MANY = ["sites", "read_sites", "steps", "ask", "rules"];
 const at = new URLSearchParams(location.search).get("id") ?? "", which = /^[a-z][a-z0-9-]+$/.test(at) ? at : "", esta = which === "esta";
 const KEEP = `skill-maker:${which}`;   // 스킬마다 따로, 이 탭에만 남는다
@@ -156,28 +180,30 @@ $("fields").oninput = $("rulesText").oninput = changed;
 $("say").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("form").requestSubmit(); } };
 async function tell(text) {
   bubble("user", text); talk.push({ role: "user", content: text });
-  const wait = bubble("assistant", "Claude 가 쓰는 중..."), t0 = Date.now(), tick = setInterval(() => { wait.textContent = `Claude 가 쓰는 중... ${Math.round((Date.now() - t0) / 1000)}초`; }, 1000);
+  const maker = $("by").selectedOptions[0].textContent.replace(" (기본)", "").split(":")[0], wait = bubble("assistant", `쓰는 중 (${maker})...`), t0 = Date.now(), tick = setInterval(() => { wait.textContent = `쓰는 중 (${maker})... ${Math.round((Date.now() - t0) / 1000)}초`; }, 1000);
   busy(true);
   try {
-    const { ok, j } = await post("/skills/draft", { messages: talk, ...(esta ? { esta: true, rules: $("rulesText").value, order: $("orderText").value } : { draft: draft() }) });
-    if (!ok) throw new Error(j.error ?? "브리지가 답하지 않았습니다");
+    const { ok, j } = await post("/skills/draft", { by: $("by").value, messages: talk, ...(esta ? { esta: true, rules: $("rulesText").value, order: $("orderText").value } : { draft: draft() }) });
+    if (!ok) throw Object.assign(new Error(j.error ?? "브리지가 답하지 않았습니다"), { login: j.need_login });
     clearInterval(tick);
     talk.push({ role: "assistant", content: j.reply });
     if (esta && j.rules) $("rulesText").value = j.rules;
-    if (esta && j.order) { $("orderText").value = j.order; $("orderMsg").textContent = "Claude 가 고쳤습니다. 보고 '순서 저장' 을 눌러야 적용됩니다."; }
+    if (esta && j.order) { $("orderText").value = j.order; $("orderMsg").textContent = "고쳤습니다. 보고 '순서 저장' 을 눌러야 적용됩니다."; }
     if (j.draft) { j.draft.auto = draft().auto; j.draft.tests ??= tests; if (loaded) j.draft.id = loaded; fill(j.draft); await runVectors(); }
-    changed(); wait.remove(); bubble("assistant", j.reply + (j.skipped ? `\n(${j.skipped}곳은 자리를 찾지 못해 바꾸지 않았습니다)` : ""), j.model, j.done);
+    changed(); wait.remove(); bubble("assistant", j.reply + (j.skipped ? `\n(${j.skipped}곳은 자리를 찾지 못해 바꾸지 않았습니다)` : ""), { chatgpt: "ChatGPT", "k-exaone": "모두의 AI", "k-exaone+chatgpt": "모두의 AI 초안 + ChatGPT 검토" }[j.model] ?? j.model, j.done);
     if (esta && j.rules) $("msg").textContent = "아직 저장 전입니다. 바뀐 곳을 보고 '스킬 저장'을 누르세요.";
-  } catch (err) { clearInterval(tick); talk.pop(); $("say").value = text; wait.textContent = `${err.message}. 다시 보내 주세요.`; }
+  } catch (err) { clearInterval(tick); talk.pop(); $("say").value = text; wait.textContent = `${err.message}. 다시 보내 주세요.`; if (err.login) { const a = document.createElement("a"); a.href = "/web/index.html#gpt"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "ChatGPT 로그인하러 가기"; wait.append(document.createElement("br"), a); } }
   finally { busy(false); $("say").focus(); }
 }
+try { $("by").value = localStorage.getItem("skill-maker-by") ?? "chatgpt"; } catch { /* 기본값 */ } if (!$("by").value) $("by").value = "chatgpt";
+$("by").onchange = () => localStorage.setItem("skill-maker-by", $("by").value);
 $("form").onsubmit = (e) => { e.preventDefault(); const text = $("say").value.trim(); if (!text || $("send").disabled) return; $("say").value = ""; tell(text); };
 // 프로그램 버그 고치기: 복사본을 고치는 동안 지켜보고, 끝나면 바뀐 곳과 단추를 보여 준다
 let fixBox = null;
 const FIX = { working: "코드를 고치는 중", testing: "시험하는 중", restarting: "브리지를 다시 켜는 중", ready: "고쳤고 시험도 통과했습니다. 아직 적용 전입니다.", bad: "고쳤지만 확인을 통과하지 못해 적용할 수 없습니다.", none: "바꾼 코드가 없습니다.", failed: "", applied: "적용했습니다. 열려 있는 대화창과 스킬북은 F5 를 한 번 눌러 주세요.", undone: "적용하기 전으로 되돌렸습니다.", rolled: "적용하지 못했습니다." };
 function drawFix(j, secs) {
   fixBox ??= bubble("assistant", ""); fixBox.replaceChildren(); const going = ["working", "testing", "restarting"].includes(j.state), add = (tag, text) => { const e = document.createElement(tag); e.textContent = text; fixBox.append(e); return e; };
-  const who = j.model === "exaone" ? "모두의 쥐피티" : "Claude";
+  const who = j.model === "exaone" ? "모두의 쥐피티" : "ChatGPT";
   if (going) { add("div", `🔧 ${j.state === "working" ? `${who}가 ` : ""}${FIX[j.state]}... ${secs}초`); for (const s of (j.steps ?? []).slice(-6)) add("small", s); fixBox.scrollIntoView({ block: "end" }); return true; }
   add("b", [FIX[j.state], j.why].filter(Boolean).join(" ")); if (j.say) add("div", j.say);
   if (j.tests && j.changes?.length) add("small", `시험 ${j.tests.pass}개 통과${j.tests.bad.length ? `, 새로 실패 ${j.tests.bad.length}개: ${j.tests.bad.join(" / ")}` : ", 새로 실패한 것 없음"}`);
@@ -201,7 +227,7 @@ async function watchFix() {
 }
 $("fixSend").onclick = async () => {
   const text = $("say").value.trim(); if (!text) { $("say").placeholder = "어떤 버그인지 적고 🔧 버튼을 누르세요. 예: 꽃 주문 연습에서 날짜 칸이 비어 있어요"; return $("say").focus(); }
-  $("fixSend").disabled = true; const { ok, j } = await post("/skills/fix", { text, id: which }).catch(() => ({ j: { error: "브리지에 연결하지 못했습니다" } }));
+  $("fixSend").disabled = true; const { ok, j } = await post("/skills/fix", { text, id: which, by: $("by").value }).catch(() => ({ j: { error: "브리지에 연결하지 못했습니다" } }));
   if (!ok) { $("fixSend").disabled = false; bubble("assistant", j.error); return; }
   $("say").value = ""; bubble("user", text, "프로그램 버그 고치기"); fixBox = null; watchFix();
 };
@@ -225,7 +251,7 @@ $("run").onclick = () => window.open(`/web/index.html?run=${encodeURIComponent(e
 // 테스트 벡터를 돌려 표로 보여 준다
 async function runVectors() {
   failed = []; gaps = []; $("gapBox").hidden = true; $("testFix").hidden = true; $("testMake").hidden = esta;
-  if (!esta && !tests.length) { $("testBox").hidden = true; $("testMsg").textContent = "아직 없습니다. 제작 대화를 하면 Claude 가 함께 만듭니다."; return; }
+  if (!esta && !tests.length) { $("testBox").hidden = true; $("testMsg").textContent = "아직 없습니다. 제작 대화를 하면 AI 가 함께 만듭니다."; return; }
   const { ok, j } = await post("/skills/tests", esta ? { esta: true } : { draft: draft() }).catch(() => ({ j: { error: "브리지에 연결하지 못했습니다" } }));
   if (!ok) { $("testBox").hidden = true; $("testMsg").textContent = j.error ?? "돌리지 못했습니다"; return; }
   failed = j.rows.filter((r) => !r.ok); $("testBox").hidden = false; $("testBox").open = failed.length > 0; gaps = j.gaps ?? []; $("testFix").hidden = esta || !(failed.length + gaps.length);
@@ -246,6 +272,14 @@ $("testFix").onclick = async () => {
     await tell(["스킬을 시험하고 기존 스킬과 대조한 결과야. 초안을 고쳐줘. 이미 맞는 내용은 지우지 마.", gaps.length && `[기존 스킬에 있는데 빠진 것 ${gaps.length}개]\n${gaps.map((g) => `- ${g}`).join("\n")}`, failed.length && `[실패한 테스트 벡터 ${failed.length}개. 기대가 틀렸으면 테스트를, 스킬이 잘못됐으면 초안을 고친다]\n${JSON.stringify(failed.map(({ ok, ...r }) => r))}`].filter(Boolean).join("\n\n").slice(0, 5800));
   }
 };
+// 실행 중 오류: 지우기 전까지 남는다
+let miss = null;
+async function loadMiss(more = {}) {
+  const { ok, j } = await post("/skills/miss", { id: which, ...more }).catch(() => ({})); if (!ok) return; miss = j;
+  $("missArea").hidden = !j.count; $("missN").textContent = j.count ? `${j.count}건` : ""; $("missLog").textContent = j.log;
+}
+$("missFix").onclick = async () => { if (!miss.gpt) $("by").value = "exaone"; await tell(miss.ask); };   // ChatGPT 에 로그인하지 않았으면 모두의 쥐피티가 한다
+$("missClear").onclick = () => loadMiss({ clear: true });
 let orderBase = "";
 async function loadOrder() {
   const r = await fetch(esta ? "/vm-tasks/esta/order.txt" : `/user-skills/${which}/order.txt`, { cache: "no-store" }).catch(() => null); if (!r || (!r.ok && (esta || r.status !== 404))) return;
@@ -267,14 +301,18 @@ $("fresh").onclick = () => { sessionStorage.removeItem(KEEP); if (which) locatio
   $("which").value = which; fill(null); hello(); showManual(which);
   get(BRIDGE + "/skills/fix").then((r) => r?.json()).then((j) => { if (j?.state && j.state !== "idle") { if (j.text) bubble("user", j.text, "프로그램 버그 고치기"); watchFix(); } }).catch(() => {});
   if (esta) { const j = await get(BRIDGE + "/settings").then((r) => r?.json()).catch(() => null); $("mOnBox").hidden = !j; $("mOn").checked = j?.manual !== false; $("mOn").onchange = () => post("/settings/manual", { on: $("mOn").checked }).then((r) => { $("msg").textContent = r.ok ? "저장했습니다." : "저장하지 못했습니다"; }, () => { $("msg").textContent = "브리지에 연결하지 못했습니다"; }); }
-  if (which) await loadOrder();
+  if (which) { await loadOrder(); await loadMiss(); }
   if (esta) await runVectors();
   if (old) { talk = old.talk; loaded = old.loaded; base = old.base; if (esta) $("rulesText").value = old.rules; else fill(old.draft); for (const m of talk) bubble(m.role, m.content); if (!esta) await runVectors(); return; }
   if (!which) return runVectors();
   const r = await get(esta ? "/vm-tasks/esta/rules.md" : `/user-skills/${which}/skill.json`);
   if (!r?.ok) { $("msg").textContent = "스킬을 찾지 못했습니다"; return; }
   if (esta) base = $("rulesText").value = (await r.text()).replaceAll("\r\n", "\n"); else { const t = await get(`/user-skills/${which}/tests.json`); fill({ ...await r.json(), tests: t?.ok ? await t.json().catch(() => []) : [] }); await runVectors(); }
-})();
+})().then(async () => {   // 실행하다가 화면이 순서와 달랐으면(대화창의 단추) AI 가 바로 다시 만든다. 저장은 사용자가 누른다
+  if (!which || new URLSearchParams(location.search).get("fix") !== "1") return;
+  history.replaceState(null, "", `${location.pathname}?id=${which}`);   // 새로 고쳐도 다시 시키지 않는다
+  if (miss?.count) await $("missFix").onclick(); else bubble("assistant", "실행 중에 난 오류의 기록이 없습니다. 막힌 점을 적어 주세요.");
+});
 </script>
 </body>
 </html>

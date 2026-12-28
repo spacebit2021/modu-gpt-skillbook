@@ -86,7 +86,7 @@ export function makeSkills(dir) {
       f(x, "manual", "사용 설명서", "manual/index.html", "화면 그림과 PDF, 동영상", "실행하면서 찍은 화면으로 만든 설명서. 개인정보는 지웠다."), f(x, "rules", "진행 규칙", "rules.md", "모쥐 지시문", `대화창에 "${x.title} 실행" 이라고 적으면 그대로 전달된다.`), f(x, "policy", "허용 정책", "policy.json", "브리지가 강제하는 규칙", "열 수 있는 사이트와 사용자만 누를 수 있는 버튼."),
       ...(existsSync(join(dir, x.id, "practice", "index.html")) ? [f(x, "practice", "연습 사이트", "practice/index.html", "이 PC 안의 가짜 신청서", "만들 때 자동으로 생긴다. 진짜로 끝까지 마치면 그때 본 화면으로 바뀐다. 적은 값은 어디에도 보내지 않는다.")] : []),
       ...(existsSync(join(dir, x.id, "order.txt")) ? [f(x, "order", "실행 순서", "order.txt", "코드로 실행할 때 쓰는 순서", "모두의 쥐피티 없이 사이트를 여는 순서. 한 번 성공하면 자동으로 저장된다.")] : []),
-      ...(existsSync(join(dir, x.id, "tests.json")) ? [f(x, "tests", "테스트 벡터", "tests.json", "Claude 가 만든 시험", "지어낸 답과 기대 결과. 제작 화면에서 바로 돌려 볼 수 있다.")] : [])] }));
+      ...(existsSync(join(dir, x.id, "tests.json")) ? [f(x, "tests", "테스트 벡터", "tests.json", "제작할 때 만든 시험", "지어낸 답과 기대 결과. 제작 화면에서 바로 돌려 볼 수 있다.")] : [])] }));
     await writeFile(join(dir, "index.json.tmp"), JSON.stringify(list, null, 2) + "\n", "utf8");
     await rename(join(dir, "index.json.tmp"), join(dir, "index.json"));
   };

@@ -1,0 +1,30 @@
+// 스킬을 실행하다가 난 오류와, 사이트가 순서와 다르게 나온 화면을 쌓아 둔다. 스킬 제작창의 AI 가 이것을 보고 고치고, 스킬을 끝까지 마치면 share.mjs 가 한꺼번에 보낸다(허락한 뒤에만).
+// 이 기기의 파일에만 둔다. 화면은 제목과 버튼 이름만 남기고, 본문과 적힌 값은 남기지 않는다. 메일, 번호, 기기의 폴더 이름은 가린다.
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+const tidy = (t, n = 80) => String(t ?? "").replace(/\s+/g, " ").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "(메일)").replace(/\bses_\w+/g, "(대화)").replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/\s'":]+){2,}[\\/]([^\\/\s'"]+)/g, (m, last) => /^\/(?:api|vm|chat)\b/.test(m) ? m : `…/${last}`).replace(/\b(?=\w*\d)[A-Z0-9]{6,}\b/gi, "(번호)").trim().slice(0, n);
+/** 읽은 화면 → 제목, 창 제목, 버튼 이름 */
+export function screenOf({ snap = "", dialog = null, heading = "" } = {}) {
+  const names = [...String(snap).matchAll(/^\s*- (?:button|link) "((?:[^"\\]|\\.)*)"/gm)].map((m) => tidy(m[1].replace(/\\"/g, '"'))).filter(Boolean);
+  return { heading: tidy(heading), dialog: dialog ? tidy(dialog.title) : "", buttons: [...new Set(dialog?.buttons?.length ? dialog.buttons.map(tidy) : names)].slice(0, 30) };
+}
+/** 보내거나 받은 기록을 다시 거른다. 모르는 것은 버린다 */
+export const cleanErrors = (list) => (Array.isArray(list) ? list : []).slice(-20).map((x) => ({ at: Number.isNaN(Date.parse(x?.at)) ? "" : new Date(x.at).toISOString(), n: Math.min(9999, Math.max(1, Math.trunc(Number(x?.n)) || 1)), where: tidy(x?.where), why: tidy(x?.why, 200), heading: tidy(x?.heading), dialog: tidy(x?.dialog), buttons: (Array.isArray(x?.buttons) ? x.buttons : []).slice(0, 30).map((b) => tidy(b)) }));
+const stamp = (t) => t ? new Date(t).toLocaleString("sv-SE").slice(0, 16) : "";
+export const errorLines = (l) => l.map((x, i) => [`${i + 1}. ${stamp(x.at)} ${x.where}${x.n > 1 ? ` (${x.n}번)` : ""}${x.why ? `: ${x.why}` : ""}`, x.heading && `   화면 제목: ${x.heading}`, x.dialog && `   떠 있는 창: ${x.dialog}`, x.buttons.length && `   보이는 버튼: ${x.buttons.map((b) => `"${b}"`).join(", ")}`].filter(Boolean).join("\n"));
+/** file: 쌓아 두는 곳. 스킬마다 새것 keep 개 */
+export function makeMisses({ file = null, keep = 40, now = () => new Date() } = {}) {
+  let all = {}; if (file) try { all = JSON.parse(readFileSync(file, "utf8")); } catch { /* 아직 없다 */ }
+  const save = () => { if (!file) return; try { writeFileSync(`${file}.tmp`, JSON.stringify(all), { mode: 0o600 }); renameSync(`${file}.tmp`, file); } catch (e) { console.error("오류 기록 저장 실패:", e.message); } };
+  const list = (id) => Object.hasOwn(all, id) ? all[id] : [];
+  const fit = (l, max) => { let out = []; for (let k = l.length; k > 0; k--) { out = errorLines(l.slice(-k)); if (out.join("\n").length <= max) return out.join("\n"); } return (out[0] ?? "").slice(0, max); };   // 넘치면 오래된 것부터 뺀다
+  return {
+    add(id, where, why = "", screen = {}) {
+      const x = { where, why: tidy(why, 200), ...screenOf(screen) }, same = (o) => JSON.stringify([o.where, o.why, o.heading, o.dialog, o.buttons]) === JSON.stringify([x.where, x.why, x.heading, x.dialog, x.buttons]), old = list(id).find(same);
+      all = { ...all, [id]: [...list(id).filter((o) => !same(o)), { at: now().toISOString(), n: (old?.n ?? 0) + 1, ...x }].slice(-keep) }; save();
+    },
+    list: (id) => cleanErrors(list(id)), count: (id) => list(id).length, clear(id) { const { [id]: _, ...rest } = all; all = rest; save(); },
+    /** 제작창에 보여 줄 글 */
+    log: (id, max = 5000) => list(id).length ? fit(list(id), max) : "",
+    ask: "[실행 중 오류]를 보고 원인을 찾아 고쳐줘. 사이트를 여는 길이 달라졌으면 실행 순서를, 신청서 안의 모르는 화면이면 그 화면에서 할 일을 규칙에 고쳐줘. 버튼 이름은 거기에 보이는 것만 그대로 써. 접속이 끊겼거나 앱의 버그라 규칙으로 고칠 수 없는 것은 고치지 말고 그렇게 말해줘.",
+  };
+}

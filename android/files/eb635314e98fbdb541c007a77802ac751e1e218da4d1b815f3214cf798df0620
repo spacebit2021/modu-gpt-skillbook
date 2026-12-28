@@ -22,6 +22,7 @@ export function loadConfig(env = process.env) {
       idleMs: Number(env.EXAONE_IDLE_MS) || 60000,
       effort: env.EXAONE_EFFORT || "high",
     },
+    chatgpt: { url: "http://127.0.0.1:8790/chatgpt/step", timeoutMs: 300000 },   // 브리지가 VM 의 Codex 에게 묻는다
     claude: {
       via: oneOf("CLAUDE_VIA", ["api", "subscription"]),
       bin: findClaude(env),

@@ -1,0 +1,110 @@
+// VM 안에서 도는 중계. 스냅샷에 켜진 채 들어 있는 모두의 GPT 서버를 다시 켜지 않고 쓴다.
+//   브리지 → VM 의 4096(이 중계) → 127.0.0.1:4097(opencode-native)
+// VM 의 4096 에는 그 VM 을 켠 탭의 가상 네트워크로만 닿는다. 그래서 비밀번호를 묻지 않고, 이 PC 의 비밀번호를 VM 에 넣지 않는다.
+// 4097 은 VM 이 스스로 만든 비밀번호(DIR/inner)를 쓴다. GET /modu/ready 는 준비 스크립트(vm-opencode.mjs)를 돌려야 하는지 알려 준다.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { pathToFileURL } from "node:url";
+
+const basic = (pw) => "Basic " + Buffer.from("opencode:" + pw).toString("base64");
+const HOP = ["connection", "keep-alive", "proxy-connection", "upgrade"];
+const without = (headers) => Object.fromEntries(Object.entries(headers).filter(([k]) => !HOP.includes(k)));
+
+/** VM 안의 Codex. 대화창의 ChatGPT 가 /codex/… 로 부른다. 답은 오래 걸리므로 시켜 두고 state 로 물어본다.
+ *  로그인 정보는 Codex 가 두는 자리(~/.codex/auth.json)에 있다. VM 은 켤 때마다 스냅샷으로 돌아가므로 브리지가 가져가 보관했다가 다시 넣는다 */
+export function codex({ bin = "/usr/local/bin/codex", home = `${process.env.HOME}/.codex`, work = `${process.env.HOME}/work`, args = [] } = {}) {
+  const file = `${home}/auth.json`, auth = () => { try { return readFileSync(file, "utf8"); } catch { return null; } };
+  const plain = (t) => t.replace(/\x1b\[[0-9;]*m/g, "");
+  let login = null, job = null, n = 0;
+  const run = (a, on, end) => {
+    mkdirSync(home, { recursive: true, mode: 0o700 }); mkdirSync(work, { recursive: true });
+    const p = spawn(bin, a, { cwd: work, env: { ...process.env, CODEX_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    p.stdin.on("error", () => {}); p.stdout.setEncoding("utf8").on("data", (d) => on(d, false)); p.stderr.setEncoding("utf8").on("data", (d) => on(d, true)); p.on("error", (e) => end(e.message)); p.on("close", (c) => end(c)); return p;
+  };
+  const stop = (x) => { if (x && !x.done) { x.stopped = true; x.p.kill(); } };
+  const ops = {
+    state() {
+      const a = auth();
+      return { here: existsSync(bin), login: !!a, mark: a && createHash("sha256").update(a).digest("hex"), device: login && !login.done && login.code ? { url: login.url, code: login.code } : null, waiting: !!login && !login.done, failed: login?.failed ?? null,
+        job: job && { id: job.id, done: job.done, text: job.text, steps: job.steps, thread: job.thread, error: job.error } };
+    },
+    login() {
+      if (login && !login.done) return ops.state();
+      const l = login = { out: "", done: false };
+      l.p = run(["login", "--device-auth"], (d) => { l.out = plain(l.out + d).slice(-8000); l.url = /https:\/\/auth\.openai\.com\/[\w/-]+/.exec(l.out)?.[0]; l.code = /^\s*([A-Z0-9]{4,}-[A-Z0-9]{4,})\s*$/m.exec(l.out)?.[1]; }, (c) => { if (l.done) return; l.done = true; if (c !== 0 && !l.stopped) l.failed = l.out.trim().split("\n").at(-1).slice(0, 300) || `종료 코드 ${c}`; });
+      return ops.state();
+    },
+    cancel() { stop(login); return ops.state(); },
+    logout() { stop(login); stop(job); rmSync(file, { force: true }); login = null; return ops.state(); },
+    auth: ({ auth: a } = {}) => { if (a === undefined) return { auth: auth() }; JSON.parse(a); mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(file, a, { mode: 0o600 }); return ops.state(); },
+    ask({ text, thread }) {
+      if (job && !job.done) throw new Error("아직 앞의 질문에 답하는 중입니다");
+      const j = job = { id: ++n, done: false, text: "", steps: [], thread: null, error: null }; let rest = "", err = "";
+      const see = (line) => {
+        let e; try { e = JSON.parse(line); } catch { return; } const it = e.item;
+        if (e.type === "thread.started") j.thread = e.thread_id;
+        else if (it?.type === "agent_message" && e.type === "item.completed") j.text = it.text;
+        else if (it?.type === "command_execution" && e.type === "item.started") j.steps.push(`실행: ${it.command.replace(/^\/bin\/bash -lc /, "").slice(0, 300)}`);
+        else if (it?.type === "web_search" && e.type === "item.completed") j.steps.push(`웹 검색: ${String(it.query ?? "").slice(0, 200)}`);
+        else if (it?.type === "file_change" && e.type === "item.completed") for (const c of it.changes ?? []) j.steps.push(`파일: ${c.path}`);
+        else if (e.type === "turn.failed" || e.type === "error") j.error = String(e.error?.message ?? e.message ?? "오류").slice(0, 600);
+      };
+      // 권한을 물을 화면이 없으므로 묻지 않는다. 대신 Codex 의 울타리(작업 폴더에만 쓰기, 명령은 인터넷 없음) 안에서만 일한다
+      const id = /^[0-9a-f-]{36}$/.test(thread ?? "") ? thread : null;
+      j.p = run(["exec", ...(id ? ["resume"] : []), "--json", "--skip-git-repo-check", "-c", 'approval_policy="never"', "-c", 'sandbox_mode="workspace-write"', ...args, ...(id ? [id] : []), "-"], (d, bad) => {
+        if (bad) { err = plain(err + d).slice(-2000); return; }
+        const lines = (rest + d).split("\n"); rest = lines.pop(); lines.forEach(see);
+      }, (c) => { if (j.done) return; see(rest); j.done = true; if (j.stopped) j.error = "멈췄습니다"; else if (c === 0) j.error = null; else j.error ??= err.trim().split("\n").at(-1)?.slice(0, 600) || `종료 코드 ${c}`; });
+      j.p.stdin.end(String(text)); return { id: j.id };
+    },
+    stop() { stop(job); return ops.state(); },
+  };
+  return ops;
+}
+
+export function relay(dir, port = 4097, { tries = 20, pause = 1000, cx = codex() } = {}) {
+  const read = (name) => { try { return readFileSync(`${dir}/${name}`, "utf8").trim(); } catch { return ""; } };
+  const ask = async (path, method = "GET") => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { authorization: basic(read("inner")) }, signal: AbortSignal.timeout(60000) }), t = await r.text(); if (!r.ok) throw new Error(`HTTP ${r.status}`); return t; };
+  // stamp: 마지막으로 끝까지 돌린 준비 스크립트의 지문. 브리지가 지금 만들 스크립트와 같으면 다시 돌리지 않는다
+  // 서버 준비와 브라우저 도구 잇기는 동시에 시작한다. 화면은 둘 다 됐을 때(tool 이 wait 가 아닐 때) 질문을 보낸다
+  async function ready() { join(); const stamp = read("stamp"); await ask("/api/session/active"); return { stamp, tool }; }
+  // tool: none(쓰지 않는 VM), wait(잇는 중), ok, failed(다음에 물으면 다시 잇는다)
+  let tool = "wait", joining = null;
+  const state = async () => { const t = await ask("/api/mcp"); return /"name":"browse","status":\{"status":"connected"/.test(t) ? "ok" : /"name":"browse"/.test(t) ? "lost" : "empty"; };
+  function join() {
+    if (!read("tool")) return void (tool = "none");
+    return joining ??= (async () => {
+      let s = await state(); if (s === "ok") return "ok";
+      if (tool !== "failed") tool = "wait";   // 실패한 뒤에는 뒤에서 다시 해 보되, 질문을 붙잡지 않는다
+      for (let i = 0; s === "empty" && i < tries; i++) { await new Promise((r) => setTimeout(r, pause)); s = await state(); }   // 서버가 설정을 읽는 중이면 스스로 잇는다
+      if (s !== "ok") { await ask("/api/experimental/mcp/browse/connect", "POST"); s = await state(); }   // 끊긴 것은 저절로 돌아오지 않는다
+      return s === "ok" ? "ok" : "failed";
+    })().catch(() => "failed").then((s) => { tool = s; joining = null; });
+  }
+  const server = http.createServer((req, res) => {
+    const end = (code, message) => { if (res.headersSent) return res.destroy(); res.writeHead(code, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(typeof message === "string" ? { error: { message } } : message)); };
+    const op = /^\/codex\/(\w+)$/.exec(req.url)?.[1];
+    if (op) { if (!Object.hasOwn(cx, op)) return end(404, "모르는 요청"); let b = ""; return void req.setEncoding("utf8").on("data", (d) => { b += d; }).on("end", () => { try { end(200, cx[op](b ? JSON.parse(b) : undefined)); } catch (e) { end(400, e.message); } }); }
+    if (req.url === "/modu/ready") return void ready().then((o) => end(200, o), (e) => end(502, `VM 의 모두의 GPT 에 닿지 못했습니다: ${e.message}`));
+    const up = http.request({ host: "127.0.0.1", port, method: req.method, path: req.url, agent: false, headers: { ...without(req.headers), host: `127.0.0.1:${port}`, authorization: basic(read("inner")) } }, (r) => {
+      // 안쪽 비밀번호가 틀린 것은 부른 쪽의 잘못이 아니다
+      if (r.statusCode === 401) { r.resume(); return end(502, "VM 의 모두의 GPT 가 중계의 비밀번호를 받지 않습니다"); }
+      res.writeHead(r.statusCode, without(r.headers)); r.on("error", () => res.destroy()); r.pipe(res);
+    });
+    up.on("error", (e) => end(502, `VM 의 모두의 GPT 에 닿지 못했습니다: ${e.message}`));
+    res.on("close", () => up.destroy());   // 부른 쪽이 끊으면 안쪽도 끊는다
+    req.pipe(up);
+  });
+  return Object.assign(server, { join });
+}
+/** 스냅샷에서 복원되면 시계가 건너뛴다. VM 은 먼저 통신할 때까지 들어오는 요청을 받지 못하므로, 그때 관문에 말을 건다 */
+export function wakeOnRestore(knock, { every = 1000, jump = 5000, now = Date.now } = {}) {
+  let last = now();
+  return setInterval(async () => { const t = now(), slept = Math.abs(t - last) > jump; last = t; if (slept) for (let i = 0; i < 10 && !await knock().catch(() => false); i++); }, every);
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const r = relay(process.argv[2]).listen(4096, "0.0.0.0"); r.join();
+  wakeOnRestore(async () => { r.join(); await fetch("http://192.0.2.1:8791/router/health", { signal: AbortSignal.timeout(2000) }); return true; });
+}

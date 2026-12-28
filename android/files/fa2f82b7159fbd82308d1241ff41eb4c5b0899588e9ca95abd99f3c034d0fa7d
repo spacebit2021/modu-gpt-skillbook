@@ -1,0 +1,37 @@
+// VM 터미널 출력에서 보낸 명령의 결과만 고른다.
+// 명령의 메아리 뒤에 프롬프트가 다시 나와야 끝난 것이다. VM 이 느리면 한참 조용하다가 결과가 나온다
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\r/g;
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** 답의 ```vm 블록에서 명령 줄만 고른다. <<EOF 안의 줄은 #!/bin/sh 와 들여쓰기까지 그대로 둔다. 탭은 터미널이 자동 완성으로 알아듣지 않게 빈칸으로 바꾸고, 끝맺는 줄이 빠졌으면 채운다 */
+export function extractCommands(text) {
+  const cmds = []; let lang = null, end = null;
+  const close = () => { if (end) cmds.push(end); end = null; };
+  for (const line of String(text ?? "").split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("```")) { if (lang !== null) close(); lang = lang === null ? t.slice(3).trim() : null; continue; }
+    if (lang !== "vm") continue;
+    if (end) { cmds.push(t === end ? t : line.replace(/\r$/, "").replace(/\t/g, "    ")); if (t === end) end = null; continue; }
+    if (!t || t.startsWith("#")) continue;
+    cmds.push(t); end = /(?<!<)<<-?\s*(["']?)([A-Za-z_]\w*)\1/.exec(t.replace(/\(\([^)]*\)\)/g, ""))?.[2] ?? null;   // $((a<<b)) 는 셈이다
+  }
+  close(); return cmds;
+}
+/** raw: 명령을 보낸 뒤의 출력, commands: 보낸 명령들. 돌려주는 값: { done, text }. text 는 첫 명령의 메아리 다음부터다 */
+export function vmResult(raw, commands) {
+  const text = String(raw ?? "").replace(ANSI, ""), heads = (commands ?? []).map((c) => c.trim().split("\n")[0].slice(0, 40)).filter(Boolean);
+  if (!heads.length) return { done: true, text };
+  // "> " 는 여러 줄에 걸친 명령(cat <<EOF)의 이어지는 줄이다
+  // 메아리: 앞 명령이 도는 중이면 프롬프트 뒤에 나오고, 프롬프트가 이미 떠 있었으면 명령만 줄 첫머리에 나온다
+  const at = (cmd, from) => { for (const p of ["(?:⇒|[#$]|^>) [ \\t]*", "^"]) { const m = new RegExp(p + esc(cmd), "gm"); m.lastIndex = from; const r = m.exec(text); if (r) return r.index + r[0].length; } return -1; };
+  const first = at(heads[0], 0);
+  let last = first; for (const h of heads.slice(1)) if (last >= 0) last = at(h, last);
+  const line = first < 0 ? -1 : text.indexOf("\n", first);
+  return { done: last >= 0 && /\n[^\n]*(?:⇒|~ [#$])\s*$/.test(text.slice(last)), text: first < 0 ? text : line < 0 ? "" : text.slice(line + 1) };
+}
+/** 대화창에 보일 글. line: 명령과 출력을 이은 한 줄(화면 폭에서 잘린다), full: 눌러서 키웠을 때의 전체 */
+export function resultView(commands, lines) {
+  const cmd = (commands ?? []).join("; ").replace(/\s+/g, " ").trim() || "모쥐";
+  const out = lines.filter((l) => l.trim() && !/^\s*\S+ ⇒(\s|$)/.test(l) && !/^\s*\S+ ~?\S* [#$](\s|$)/.test(l));   // 프롬프트 줄은 뺀다
+  const head = cmd.length > 40 ? `${cmd.slice(0, 39)}…` : cmd, body = out.map((l) => l.trim()).join(" · ").replace(/\s+/g, " ") || "출력 없음";
+  return { line: `${head} → ${body}`.slice(0, 400), full: `${(commands ?? []).join("\n") || "모쥐"}\n→\n${out.join("\n") || "출력 없음"}` };
+}

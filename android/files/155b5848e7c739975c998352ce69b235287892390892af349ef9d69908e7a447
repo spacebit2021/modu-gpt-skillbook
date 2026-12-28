@@ -18,6 +18,11 @@ function fullText(clipped, texts) {
 // 사이트가 올린 사진을 문제 삼은 문장. snapshot 의 창에는 빠져 있어 화면 글에서 찾는다. 창 비교(signature)에는 넣지 않는다
 const alertIn = (texts) => { for (const t of [...texts].reverse()) { const m = /(?:no face was|multiple faces were|more than one face was) detected[^\n".]*\./i.exec(t); if (m) return squash(m[0]); } return null; };
 
+// "Warning" 창은 본문도 snapshot 에 빠지기도 한다. 화면 글에서 제목과 첫 버튼 사이의 줄을 찾는다
+const nearIn = (texts, title, buttons, body) => {
+  for (const t of [...texts].reverse()) { const l = t.split("\n").map(squash), at = l.findLastIndex((x) => x.replace(/^.*"/, "") === squash(title)); if (at < 0) continue; const end = l.findIndex((x, i) => i > at && buttons.some((b) => squash(b).toLowerCase() === x.toLowerCase())); if (end < 0) continue; return l.slice(at + 1, end).filter((x) => x && !body.some((b) => squash(b) === x)).slice(0, 12); }
+  return [];
+};
 /** 지금 떠 있는 창. 없으면 null. outputs 는 이 세션의 도구 출력(오래된 것부터). */
 export function parseDialog(outputs) {
   const texts = outputs.map(plain);
@@ -49,8 +54,8 @@ export function parseDialog(outputs) {
     if (gallery && !buttons.some((b) => /gallery/i.test(b))) buttons.push(gallery);
   }
   if (!buttons.length) return null;
-  const alert = alertIn(texts.slice(at));
-  return { title: title || "안내", body, buttons: [...new Set(buttons)], complete, needsTab, fields, ...(alert && buttons.some((b) => /^i acknowledge$/i.test(b.trim())) ? { alert } : {}) };
+  const alert = alertIn(texts.slice(at)), near = /^warning/i.test(title) ? nearIn(texts.slice(at), title, buttons, body) : [];
+  return { title: title || "안내", body, buttons: [...new Set(buttons)], complete, needsTab, fields, ...(near.length && { near }), ...(alert && buttons.some((b) => /^i acknowledge$/i.test(b.trim())) ? { alert } : {}) };
 }
 
 // 사용자가 본 창과 지금 창이 같은지 비교하는 값 (잘린 정도는 달라도 된다)

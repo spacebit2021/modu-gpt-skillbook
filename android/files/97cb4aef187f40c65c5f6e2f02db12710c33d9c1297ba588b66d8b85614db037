@@ -124,7 +124,7 @@ export function makePractice({ base, out, seenFile, name = "ESTA" }) {
         const u = new URL(q.url, ORIGIN); if (q.method !== "GET") return r.writeHead(405).end();
         if (u.pathname === "/favicon.ico") return r.writeHead(204).end();
         const id = /^\/s\/([a-z0-9-]+)\//.exec(u.pathname)?.[1], d = id ? find(id) : pages(); if (!d) return r.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("없는 연습입니다");
-        const root = id ? rootOf(id) : null, shown = root ? { ...d, root, pages: d.pages.map((p, i) => ({ ...p, path: `${root}${i + 1}` })) } : d;
+        const shown = id ? atRoot(d, id) : d;
         r.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob:; form-action 'none'; frame-ancestors 'none'", "referrer-policy": "no-referrer" }).end(sitePage(shown));
       });
       s.once("error", no); s.listen(port, "127.0.0.1", () => ok(s));
@@ -143,19 +143,23 @@ ${d.pages.map((p) => `<h2>${esc(p.heading)}</h2><table><tr><th>칸 이름</th><t
 }
 // 띠를 위에 고정하지 않는다: 자동으로 스크롤된 확인란이나 버튼을 가려 눌리지 않는다
 const CSS = `*{box-sizing:border-box}body{margin:0;font:15px/1.6 "Noto Sans","Segoe UI",sans-serif;color:#222}.warn{background:#ffd84d;color:#222;text-align:center;padding:8px;font-weight:700}.top{background:#1b365d;color:#fff;padding:18px 30px;font-size:18px}.steps{display:flex;gap:6px;background:#eee;padding:18px;justify-content:center}.steps span{flex:1;text-align:center;font-size:13px;border-top:5px solid #aaa;padding-top:8px;max-width:120px}.steps .on{border-color:#1a63ac;font-weight:700}.steps .done{border-color:#0b6b1d}main{max-width:900px;margin:20px auto 30px;padding:0 20px}h1{font-size:24px;font-weight:400;color:#045f7c}h2{font-size:19px;font-weight:400;color:#1b365d;border-top:1px solid #ddd;padding-top:18px;margin-top:28px}.f{margin:14px 0}.f>label,.f>p{display:block;margin:0 0 4px;font-size:14px}input[type=text],select{width:100%;padding:8px 4px;border:0;border-bottom:1px solid #444;font:inherit;background:#fff}.date select{width:32%;margin-right:1%}.opt{display:inline-block;margin-right:22px}i{color:#c00;font-style:normal}.field__error{display:block;color:#b00;font-size:13px}.field__error:empty{display:none}button{font:inherit;padding:10px 22px;border:1px solid #1b365d;background:#fff;cursor:pointer;margin:4px 6px 4px 0}button.p{background:#1b365d;color:#fff}button:disabled{opacity:.45}.modal{position:fixed;left:50%;top:60px;transform:translateX(-50%);width:min(620px,94vw);max-height:80vh;overflow:auto;background:#fff;border:1px solid #888;box-shadow:0 8px 40px #0008;padding:18px;z-index:20}.modal h4{margin:0 0 10px;font-size:18px}.panel{border:1px solid #ccc;margin:12px 0;padding:12px}.panel>div{display:none}.panel>.in{display:block}.sr{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0}`;
+const atRoot = (d, id) => { const root = rootOf(id); return { ...d, root, pages: d.pages.map((p, i) => ({ ...p, path: `${root}${i + 1}` })) }; };
+/** 브리지 없이 혼자 열리는 연습 사이트 파일 하나. 화면은 주소의 # 뒤로 옮겨 다니고, 바깥으로는 아무것도 보내지 못한다 */
+export const siteFile = (d) => sitePage({ ...atRoot(d, d.id), file: true }).replace('<meta charset="utf-8">', `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'"><meta name="viewport" content="width=device-width">`);
 const sitePage = (d) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${esc(d.root ? d.title : "ESTA")} 연습 (가짜)</title><style>${CSS}</style></head><body><div class="warn">연습용 가짜 사이트입니다. 진짜 ${d.root ? "사이트가" : "ESTA 가"} 아닙니다. 적은 값은 어디에도 보내지 않습니다.</div><div class="top">${esc(d.root ? d.title : "ESTA")} 연습</div><div id="steps" class="steps"></div><main id="m"></main><div class="warn">연습용 가짜 사이트입니다. 진짜 ${d.root ? "사이트가" : "ESTA 가"} 아닙니다.</div><script>(${client})(${JSON.stringify({ ...d, code: CODE }).replace(/</g, "\\u003c")});</script></body></html>`;
 
 /** 브라우저 안에서 도는 부분. 값은 이 탭의 sessionStorage 에만 두고 서버로 보내지 않는다 */
 function client(D) {
   for (const p of D.pages) p.items.forEach((f, i) => { if (!f.id) f.id = `${f.label.slice(0, 30)}_${i + 1}`; });   // id 가 없는 칸끼리 값을 덮어쓰지 않게 한다
-  const main = document.getElementById("m"), own = D.root, box0 = "practice" + (own || ""), order = D.pages.map((p) => p.path), path = own && location.pathname === own ? order[0] ?? own + "end" : location.pathname, S = JSON.parse(sessionStorage.getItem(box0) || '{"v":{},"done":{}}'), save = () => sessionStorage.setItem(box0, JSON.stringify(S));
-  const go = (p) => { save(); location.href = p; };
+  const main = document.getElementById("m"), own = D.root, box0 = "practice" + (own || ""), order = D.pages.map((p) => p.path), here = D.file ? decodeURI(location.hash.slice(1)) || own : location.pathname, path = own && here === own ? order[0] ?? own + "end" : here;
+  const kept = () => { try { return JSON.parse(D.file ? window.name : sessionStorage.getItem(box0)); } catch { return null; } }, was = kept(), S = was?.v && was.done ? was : { v: {}, done: {} }, save = () => { const t = JSON.stringify(S); if (D.file) window.name = t; else sessionStorage.setItem(box0, t); };   // 파일로 열면 sessionStorage 가 막히기도 한다
+  const go = (p) => { save(); if (D.file) { location.hash = p; location.reload(); } else location.href = p; };
   const el = (tag, at = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(at)) if (k.startsWith("on")) e[k] = v; else if (v === true) e.setAttribute(k, ""); else if (v !== false && v != null) e.setAttribute(k, v); e.append(...kids.filter((x) => x != null)); return e; };
   const btn = (name, fn, p) => el("button", { type: "button", onclick: fn, class: p ? "p" : null }, name);
   const modal = (title, body, buttons, id) => { const m = el("div", { class: "modal", role: "dialog", "aria-label": title, id }, el("h4", {}, title), ...body, el("div", {}, ...buttons.map(([n, f, p]) => btn(n, () => f(m), p)))); document.body.append(m); return m; };
   const P = (t) => el("p", {}, t), STEP = ["Disclaimers", "Applicant Information", "Personal Information", "Travel Information", "Eligibility Questions", "Review Application", "Pay"];
   const at = path === "/disclaimer" ? 0 : order.includes(path) ? order.indexOf(path) + 1 : path === "/review" ? 5 : path === "/pay" ? 6 : -1;
-  if (own && location.pathname === own) { S.v = {}; S.done = {}; save(); }   // 처음부터 다시
+  if (own && here === own) { S.v = {}; S.done = {}; save(); }   // 처음부터 다시
   if (own) document.getElementById("steps").remove(); else document.getElementById("steps").append(...STEP.map((s, i) => el("span", { class: i < at ? "done" : i === at ? "on" : null }, s)));
   const head = (t) => main.append(el("h1", {}, t));
   // 파일 고르기: 고른 사진은 읽지 않고 이름만 확인한 뒤 버린다

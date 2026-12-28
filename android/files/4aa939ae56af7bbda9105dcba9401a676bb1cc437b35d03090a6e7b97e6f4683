@@ -1,0 +1,50 @@
+// 대화창의 ChatGPT: VM 안의 Codex 를 ChatGPT 계정으로 쓴다. 여기서는 로그인 정보를 이 기기에 보관했다가 VM 에 다시 넣는 일을 한다.
+// VM 은 켤 때마다 스냅샷으로 돌아가서, 보관하지 않으면 켤 때마다 다시 로그인해야 한다. 파일은 이 기기에만 있고 git, 화면 서버, 앱 묶음에는 들어가지 않는다 (이름이 .env 로 끝난다)
+import { createHash } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+
+const OPS = new Set(["state", "login", "cancel", "logout", "ask", "stop"]), mark = (a) => createHash("sha256").update(a).digest("hex");
+/** call(vm, op, body): VM 의 /codex/op 을 부른다. file: 로그인 정보를 둘 파일 */
+export function chatgpt({ call, file }) {
+  const kept = () => readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
+  const keep = async (a) => { await writeFile(`${file}.tmp`, a, { mode: 0o600 }); await rename(`${file}.tmp`, file); };
+  let last = Promise.resolve();   // 한 번에 하나씩. 로그아웃과 보관이 겹치면 지운 것이 되살아난다
+  const one = (f) => (last = last.catch(() => {}).then(f));
+  /** VM 과 보관한 것을 맞춘다. Codex 가 토큰을 새로 받으면 VM 쪽이 새것이다 */
+  async function sync(vm, s) {
+    if (!s.here) return s; const a = await kept();
+    if (!s.login) return a ? call(vm, "auth", { auth: a }) : s;
+    if (!a || mark(a) !== s.mark) { const { auth } = await call(vm, "auth"); if (auth) await keep(auth); }
+    return s;
+  }
+  const gpt = (vm, op, body = {}) => one(async () => {
+    if (!OPS.has(op)) throw new Error("모르는 요청");
+    if (op === "logout") { await rm(file, { force: true }); return call(vm, op); }
+    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; return call(vm, "ask", { text: String(body.text ?? ""), thread: body.thread }); }
+    return sync(vm, await call(vm, op));
+  });
+  /** 이 기기에 로그인 정보가 있는지. VM 이 꺼져 있어도 안다 */
+  gpt.has = async () => !!await kept();
+  gpt.forget = () => one(() => rm(file, { force: true }));
+  let line = Promise.resolve();   // Codex 는 한 번에 하나만 답한다. opencode 는 제목과 답을 함께 부탁하기도 한다
+  /** 스킬이 한 번 묻고 답이 끝날 때까지 기다린다 */
+  gpt.step = (vm, text, signal, { every = 700, busyMs = 240000 } = {}) => {
+    const wait = () => new Promise((f) => setTimeout(f, every)), began = Date.now(), work = async () => {
+      for (let r; ;) {
+        signal?.throwIfAborted();
+        try { r = await gpt(vm, "ask", { text }); } catch (e) { if (!/답하는 중/.test(e.message) || Date.now() - began > busyMs) throw e; await wait(); continue; }   // 대화창의 ChatGPT 가 쓰는 중
+        if (r.need_login) throw new Error("ChatGPT 로그인이 필요합니다. 스킬북에서 로그인해 주세요");
+        const stop = () => gpt(vm, "stop").catch(() => {}); signal?.addEventListener("abort", stop, { once: true });
+        try {
+          for (let lost = 0; ; await wait()) {
+            signal?.throwIfAborted(); let j; try { j = (await gpt(vm, "state")).job; lost = 0; } catch (e) { if (++lost > 20) throw e; continue; }
+            if (j?.id !== r.id) throw new Error("모쥐 가 새로 켜져 답을 받지 못했습니다");
+            if (j.done) { if (j.error) throw new Error(j.error); return j.text; }
+          }
+        } finally { signal?.removeEventListener("abort", stop); }
+      }
+    };
+    const p = line.then(work); line = p.catch(() => {}); return p;
+  };
+  return gpt;
+}

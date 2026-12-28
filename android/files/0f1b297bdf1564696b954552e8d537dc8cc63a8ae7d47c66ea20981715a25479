@@ -33,6 +33,7 @@
   .run { padding: 5px 12px; border: 0; border-radius: 6px; background: #1d7a46; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
   #act { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; } #act[hidden], #styleBox[hidden], #videoBox[hidden] { display: none; }
   #act .run { margin: 0 8px 4px 0; padding: 8px 18px; font-weight: 700; } #styleBox { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; } #fps { width: 52px; padding: 4px; font: inherit; } #style { max-width: 100%; min-width: 0; padding: 5px; font: inherit; }
+  #quick { padding: 10px 12px 0; display: flex; flex-wrap: wrap; gap: 8px; } #quick .run { padding: 8px 16px; font-weight: 700; }
   .m { font-size: 12px; color: #445; margin-top: 4px; }
   .note { color: #667; }
   .tools { margin-left: auto; } .tools button, #exp button { margin-left: 6px; padding: 5px 12px; border: 0; border-radius: 6px; background: #3b6fe0; color: #fff; cursor: pointer; }
@@ -51,6 +52,7 @@
   <p class="note">메일 창이 열리면 방금 받은 파일을 첨부한 뒤 직접 보내세요. 브라우저가 첨부까지 해 줄 수는 없습니다.</p>
   <div class="btns"><button id="expClose" type="button">닫기</button><button id="expFile" type="button">파일만 받기</button><button id="expMail" type="button">파일 받고 메일 쓰기</button></div>
 </dialog>
+<div id="quick" role="group" aria-label="바로 실행"></div>
 <main>
   <aside><input id="q" type="search" placeholder="스킬 검색 (이름, 설명, 내용)" aria-label="스킬 검색"><div id="found" class="note" role="status"></div><div id="list"></div></aside>
   <section>
@@ -61,6 +63,7 @@
   </section>
 </main>
 <script>
+const BRIDGE = `http://${location.hostname}:8790`;   // 화면을 연 주소와 같아야 한다. localhost 로 열었는데 127.0.0.1 을 부르면 휴대폰 앱이 막는다
 const list = document.getElementById("list");
 const title = document.getElementById("title");
 const path = document.getElementById("path");
@@ -77,24 +80,24 @@ async function loadSkills() {
   return skills;
 }
 // claude-opus-5-6 → Claude Opus 5.6
-const modelName = (id) => id.split("+").map((m) => m === "k-exaone" ? "모두의 쥐피티 (K-EXAONE)" : m === "code" ? "코드 실행 (모두의 쥐피티 없이)" : m.replace(/^claude-?(\w*)-?(\d+)?-?(\d{1,2})?(-.*)?$/, (_, n, a, b) => ["Claude", n && n[0].toUpperCase() + n.slice(1), a && (b ? `${a}.${b}` : a)].filter(Boolean).join(" "))).join(" + ");
+const modelName = (id) => id.split("+").map((m) => m === "k-exaone" ? "모두의 쥐피티 (K-EXAONE)" : m === "chatgpt" ? "ChatGPT (내 계정)" : m === "code" ? "코드 실행 (모두의 쥐피티 없이)" : m.replace(/^claude-?(\w*)-?(\d+)?-?(\d{1,2})?(-.*)?$/, (_, n, a, b) => ["Claude", n && n[0].toUpperCase() + n.slice(1), a && (b ? `${a}.${b}` : a)].filter(Boolean).join(" "))).join(" + ");
 const isPic = (s) => s.file?.endsWith(".svg");
 // 고른 스킬의 실행 버튼과 진행 방식을 오른쪽 위에 보여 준다. 스킬 안의 문서를 골라도 그대로 둔다
 const canRun = (s) => s.id === "esta" || s.user;
 function showAct(s) {
   const $$ = (id) => document.getElementById(id);
   $$("act").hidden = !canRun(s); $$("styleBox").hidden = $$("videoBox").hidden = true; $$("styleMsg").textContent = $$("fpsMsg").textContent = "";
-  $$("runVideo").href = `http://127.0.0.1:8790/manual/run?id=${encodeURIComponent(s.id)}`;
+  $$("runVideo").href = `${BRIDGE}/manual/run?id=${encodeURIComponent(s.id)}`;
   $$("runBox").replaceChildren(...canRun(s) ? [runButton(s), ...(s.id === "esta" ? [runButton({ title: "ESTA 연습", id: "practice" }, "▶ ESTA 연습")] : s.practice ? [runButton({ title: `${s.title.replace(/ 스킬$/, "")} 연습`, id: "practice" }, `▶ ${s.title.replace(/ 스킬$/, "")} 연습`)] : [])] : []);
   if (!canRun(s)) return;
   // 진행 방식은 이 PC 에서만 읽고 바꿀 수 있다
-  fetch("http://127.0.0.1:8790/settings").then((r) => r.json()).then((j) => { if (j.estaStyle) { $$("style").value = j.estaStyle; $$("styleBox").hidden = false; }
+  fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((j) => { if (j.estaStyle) { $$("style").value = j.estaStyle; $$("styleBox").hidden = false; }
     if (j.videoFps) { $$("fps").value = j.videoFps; $$("videoBox").hidden = false; } }).catch(() => {});
 }
 document.getElementById("fps").onchange = async (e) => {
   const say = document.getElementById("fpsMsg"); say.textContent = "저장 중...";
   try {
-    const r = await fetch("http://127.0.0.1:8790/settings/video-fps", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fps: Number(e.target.value) }) });
+    const r = await fetch(`${BRIDGE}/settings/video-fps`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fps: Number(e.target.value) }) });
     if (!r.ok) throw new Error((await r.json()).error);
     say.textContent = "저장했습니다. 받으면 이 속도로 만듭니다.";
   } catch (x) { say.textContent = x.message; }
@@ -102,7 +105,7 @@ document.getElementById("fps").onchange = async (e) => {
 document.getElementById("style").onchange = async (e) => {
   const say = document.getElementById("styleMsg"); say.textContent = "저장 중...";
   try {
-    const r = await fetch("http://127.0.0.1:8790/settings/esta-style", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ style: e.target.value }) });
+    const r = await fetch(`${BRIDGE}/settings/esta-style`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ style: e.target.value }) });
     if (!r.ok) throw new Error((await r.json()).error);
     say.textContent = "저장했습니다. 칸을 자동으로 채우는 모든 스킬에 적용됩니다.";
   } catch (x) { say.textContent = `저장하지 못했습니다: ${x.message}`; }
@@ -134,7 +137,7 @@ function select(s, el) {
   // 사용 설명서: 그림이 있는 문서라 그대로 보여 주고, 받기 링크를 단다
   if (/\/?manual\/(esta\/)?index\.html$/.test(s.file)) {
     const link = (t, h) => { const a = document.createElement("a"); a.href = h; a.target = "_blank"; a.rel = "noopener"; a.textContent = t; path.append(" · ", a); }, id = mine || "esta", f = document.createElement("iframe");
-    link("새 탭으로 보기", s.file); link("PDF 받기", `http://127.0.0.1:8790/manual/pdf?id=${id}`); link("동영상 받기", `http://127.0.0.1:8790/manual/video?id=${id}`);
+    link("새 탭으로 보기", s.file); link("PDF 받기", `${BRIDGE}/manual/pdf?id=${id}`); link("동영상 받기", `${BRIDGE}/manual/video?id=${id}`);
     f.src = s.file; f.title = `${s.title} 내용`; f.style.cssText = "width:100%;height:75vh;border:0;background:#fff"; body.replaceChildren(f); return;
   }
   body.textContent = "불러오는 중...";
@@ -190,6 +193,8 @@ function runButton(s, text) {
   };
   return b;
 }
+// 목록을 펼치지 않아도 바로 누를 수 있게 맨 위에 둔다
+document.getElementById("quick").append(runButton({ id: "esta" }), runButton({ title: "ESTA 연습", id: "practice" }, "▶ ESTA 연습"));
 function row(s, cls) {
   const el = document.createElement("div");
   el.className = "item " + cls;
@@ -237,7 +242,7 @@ loadSkills()
     // 완료 횟수 (브리지가 꺼져 있으면 표시하지 않는다)
     document.getElementById("q").oninput = () => search(skills);
     // 완료 횟수는 누구나, 실행 횟수는 이 PC 에서만 받아진다
-    const count = (what) => fetch(`http://127.0.0.1:8790/skills/${what}`).then((r) => r.ok ? r.json() : null).catch(() => null);
+    const count = (what) => fetch(`${BRIDGE}/skills/${what}`).then((r) => r.ok ? r.json() : null).catch(() => null);
     Promise.all([count("count"), count("runs"), count("results")]).then(([done, run, res]) => {
       // 모델별 성적: 스킬을 끝까지 마쳤으면 성공, 답이 시간 초과나 오류로 끊기면 실패
       for (const s of res ? skills : []) {
@@ -291,7 +296,7 @@ async function downloadSnapshot() {
 showSaved(saved());
 $("make").onclick = () => window.open("/web/skill-maker.html", "_blank", "noopener");
 $("export").onclick = guard(async () => {
-  $("mail").value ||= localStorage.getItem("skillbook-mail") ?? (await fetch("http://127.0.0.1:8790/settings").then((r) => r.json()).catch(() => ({}))).exportMail ?? "";
+  $("mail").value ||= localStorage.getItem("skillbook-mail") ?? (await fetch(`${BRIDGE}/settings`).then((r) => r.json()).catch(() => ({}))).exportMail ?? "";
   $("exp").showModal();
 });
 $("expClose").onclick = () => $("exp").close();

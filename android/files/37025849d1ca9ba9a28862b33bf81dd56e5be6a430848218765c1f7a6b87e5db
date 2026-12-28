@@ -17,6 +17,27 @@ function hold() {
   const on = () => { if (a.paused) a.play().catch(() => {}); }; for (const e of ["pointerup", "keydown"]) addEventListener(e, on, true);
 }
 
+/* 같은 와이파이에 있는 PC 의 Chrome 에서 스킬을 돌린다 (app/node/pclink.mjs). 말은 이 대화창에서 하고, PC 에는 OpenCode Browse 확장만 있으면 된다 */
+addEventListener("DOMContentLoaded", () => {
+  const at = document.getElementById("skillTools"); if (!at || !window.MODU_G) return;
+  const el = (tag, o = {}, ...kids) => { const { style, ...rest } = o, e = Object.assign(document.createElement(tag), rest); if (style) e.style.cssText = style; e.append(...kids); return e; }, big = "font-size:20px;padding:12px 16px;margin:6px 6px 0 0", strong = (t, size) => el("div", { textContent: t, style: `font-size:${size}px;font-weight:bold;overflow-wrap:anywhere;user-select:all` });
+  const said = el("p", { style: "font-weight:bold" }), how = el("div"), list = el("div"), go = el("button", { type: "button", style: big, textContent: "PC 연결 켜기" }), more = el("button", { type: "button", style: big }), off = el("button", { type: "button", className: "gray", style: big, textContent: "끄기" }), x = el("button", { type: "button", className: "gray", style: big, textContent: "닫기" });
+  said.setAttribute("role", "status"); const d = el("dialog", { id: "pcDlg", style: "width:min(560px,94vw);font-size:20px;line-height:1.5" }, el("h2", { textContent: "PC 의 Chrome 에서 실행하기" }), said, how, list, go, more, off, x); d.setAttribute("aria-label", "PC 연결"); document.body.append(d);
+  const b = el("button", { id: "pcOpen", type: "button", className: "gray", textContent: "PC 연결" }); let timer = 0, last = "";
+  const call = (what) => fetch(`/pc/${what}`, { method: "POST" }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); show(j); }).catch((e) => { said.textContent = e.message; });
+  function show(s) {
+    b.textContent = !s.open ? "PC 연결" : s.connected ? "PC 연결됨" : "PC 기다림"; const now = JSON.stringify([s.open, s.connected, s.address, s.code?.text, s.wrong, s.pcs]); if (now === last) return; last = now;
+    said.textContent = s.connected ? `PC 의 Chrome 에 연결됐습니다. 이제 스킬은 PC 에서 열립니다.` : s.wrong ? "번호가 맞지 않습니다. 새 번호를 받아 다시 넣어 주세요." : s.open && !s.code ? "전에 연결한 PC 를 기다리는 중입니다. PC 의 Chrome 을 켜 주세요." : "";
+    go.hidden = s.open; off.hidden = !s.open; more.hidden = !s.open || s.connected; more.textContent = s.code ? "새 번호 받기" : "다른 PC 연결하기";
+    const store = el("a", { href: "https://chromewebstore.google.com/detail/opencode-browse/mfnicocicmmlkpjnaffgihfjhdgjkdjg", target: "_blank", rel: "noopener noreferrer", textContent: "OpenCode Browse" });
+    how.replaceChildren(...(s.connected ? [] : s.code ? [el("ol", { style: "padding-left:1.3em" }, el("li", {}, "PC 의 Chrome 에 ", store, " 확장을 넣습니다. 이미 있으면 넘어갑니다."), el("li", {}, "확장의 Options 를 열고 맨 아래 Advanced 를 누릅니다."), el("li", {}, "Relay address 에 넣습니다.", strong(s.address, 26)), el("li", {}, "Pairing code 에 넣고 Connect 를 누릅니다.", strong(s.code.text, 38))), el("p", { textContent: "번호는 5분 동안 한 번만 쓸 수 있습니다. 다른 사람에게 알려 주지 마세요." })]
+      : s.open ? [el("p", {}, "확장에 넣은 주소가 아래와 다르면 고쳐 주세요.", strong(s.address, 24))] : [el("p", { textContent: "말은 휴대폰에서 하고, ESTA 같은 스킬은 PC 의 Chrome 에서 열립니다. 휴대폰과 PC 를 같은 와이파이에 연결해 주세요. 카페처럼 여럿이 쓰는 와이파이에서는 켜지 마세요. 휴대폰과 PC 사이에 오가는 내용은 따로 암호화되지 않습니다." })]));
+    list.replaceChildren(...s.pcs.map((p) => el("div", {}, `짝지은 PC: ${p.name} `, el("button", { type: "button", className: "gray", textContent: "끊기", style: "font-size:18px;padding:8px 14px", onclick: () => call("remove/" + p.id) }))));
+  }
+  go.onclick = () => call("open"); more.onclick = () => call("new"); off.onclick = () => call("close"); x.onclick = () => d.close(); b.onclick = () => { d.showModal(); call("state"); }; at.append(" ", b);   // SKILL 을 골랐을 때 그 아래에 보인다
+  call("state"); timer = setInterval(() => { if (!document.hidden && (d.open || b.textContent !== "PC 연결")) call("state"); }, 2000);
+});
+
 /* 그래도 탭이 끝났으면 대화를 되살린다. 이 탭의 sessionStorage 에만 두므로 탭을 닫으면 사라진다 */
 function keep() {
   const chat = document.getElementById("chat"), msg = document.getElementById("msg"), KEY = "modu-chat"; if (!chat || !msg) return;
@@ -61,13 +82,15 @@ function keep() {
   .dlLogo { display: none; }   /* 준비 창: 평소에는 로고와 막대만, 이상이 있으면(calm 을 뗀다) 자세한 내용을 보여 준다 */
   #dlDlg.calm { background: #223344; color: #fff; border: 0; outline: 0; width: min(280px, 80vw) !important; } #dlDlg.calm::backdrop { background: #223344; } #dlDlg.calm > * { display: none; }
   #dlDlg.calm > .dlLogo { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 8px; } .dlLogo b { font-size: 22px; } .dlLogo progress { width: 100%; accent-color: #99ffdd; }
-  body.lite .fullOnly, body.lite [data-mode=skill], body.lite [data-mode=vm], body.lite #skillTools, body.lite #vmTools, body.lite #place, body.lite #dlTotal, body.lite #detail, body.lite [data-mode=general], body.lite #tok { display: none; }   /* 127.0.0.1 로 열면 대화만 */
+  body.lite .fullOnly, body.lite [data-mode=skill], body.lite [data-mode=vm], body.lite [data-mode=gpt], body.lite #skillTools, body.lite #vmTools, body.lite #place, body.lite #dlTotal, body.lite #detail, body.lite [data-mode=general], body.lite #tok { display: none; }   /* 127.0.0.1 로 열면 대화만 */
   #termKeys { display: none; }   /* 휴대폰 키보드에 없는 키 */
   section h2 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid #eee; }
   .row { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid #eee; }
   .calls { display: grid; gap: 8px; margin-top: 10px; } .calls button { font-size: 1.15em; padding: 14px 12px; text-align: left; border-radius: 12px; background: #1c7c4a; color: #fff; }
   .calls textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.1em; padding: 12px; border-radius: 12px; border: 1px solid #9ab; } .calls button.sub { background: #e8eef4; color: #234; font-size: 1em; padding: 11px 12px; }
   .sources { margin-top: 8px; font-size: 13px; color: #556; } .sources a { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #gptBook { padding: 0 14px 10px; } #gptBook p { margin: 8px 0; } #gptBox .row { flex-wrap: wrap; gap: 8px 14px; border: 0; padding: 4px 0; align-items: center; } #gptBox .row b { white-space: nowrap; } #gptBox .btnlink { display: inline-block; padding: 9px 14px; border-radius: 6px; background: #3b6fe0; color: #fff; text-decoration: none; }
+  body.gpt .notGpt, body:not(.gpt) .onlyGpt { display: none; }   /* ChatGPT 를 고르면 이름과 사용 중인 모델도 ChatGPT 로 보인다 */
   .modes { display: flex; gap: 6px; padding: 0 14px 12px; }
   .modes button, .place button { border: 1px solid #ccd; background: #fff; color: #334; border-radius: 6px; padding: 5px 12px; cursor: pointer; font: inherit; }
   .place { display: flex; gap: 6px; align-items: center; padding: 0 14px 12px; font-size: 13px; color: #667; }
@@ -235,15 +258,16 @@ function keep() {
       <div class="keyrow"><input id="keyIn" type="password" autocomplete="off" spellcheck="false" required><button id="keySave">확인하고 저장</button><button id="keyDel" class="gray" type="button" hidden>지우기</button></div>
       <p id="keyMsg" role="status"></p>
     </form>
-  <p id="shareRow" hidden><label for="shareMode">완성한 스킬 보내기</label> <select id="shareMode" style="font:inherit;padding:8px"><option value="ask">완성하면 물어보기</option><option value="auto">자동으로 보내기</option><option value="never">보내지 않기</option></select> <span id="shareMsg" class="muted" role="status"></span></p>
+  <p id="shareRow" hidden><label for="shareMode">완성한 스킬 보내기</label> <select id="shareMode" style="font:inherit;padding:8px"><option value="ask">완성하면 물어보기</option><option value="auto">자동으로 보내기(동영상, 실행 중 오류 포함)</option><option value="never">보내지 않기</option></select> <span id="shareMsg" class="muted" role="status"></span></p>
   <p><button id="keyGet" type="button" title="공용 키로 모쥐에게 키 받는 방법을 묻습니다">키 받으러 가기</button> <button id="keyClose" class="gray" type="button">닫기</button></p>
 </dialog>
 <aside id="book" aria-label="스킬북" hidden>
   <div class="bookhead"><b>스킬북</b><a href="/skillbook/index.html" target="_blank" rel="noopener">새 탭으로 열기</a><button id="bookClose" class="gray" type="button">닫기</button></div>
-  <details id="claudeBox" hidden><summary>Claude 구독 <span id="claudeState" class="muted"></span></summary>
-    <p class="muted">모두의 쥐피티를 못 쓸 때 이 PC 의 Claude Code 로그인으로 진행합니다. 로그인은 Anthropic 페이지에서 하며, 여기서는 비밀번호나 토큰을 받지 않습니다. 이 PC 에서만 쓰입니다.</p>
-    <button id="claudeLogin" type="button" hidden>Claude 로그인</button> <span id="claudeMsg" class="muted" role="status"></span>
-    <p><label>사용할 모델 <select id="modelMode"><option value="auto">모두의 쥐피티 먼저, 안 되면 Claude</option><option value="claude">Claude 만</option><option value="haiku">Claude Haiku 5.5 만 (구독)</option><option value="exaone">모두의 쥐피티 만</option></select></label></p>
+  <details id="gptBook" hidden><summary>ChatGPT <span id="gptBookState" class="muted"></span></summary>
+    <p class="muted">모두의 쥐피티가 답하지 못할 때 내 ChatGPT 계정으로 이어서 하고, 스킬 제작에도 씁니다. 요금제의 사용 한도에서 쓰입니다. 비밀번호는 OpenAI 화면에만 넣고, 로그인 정보는 이 기기에만 보관합니다.</p>
+    <div id="gptBookLogin"></div>
+    <button id="gptBookOut" class="gray" type="button" hidden>ChatGPT 로그아웃</button> <span id="modelMsg" class="muted" role="status"></span>
+    <p><label>스킬과 대화에 쓸 모델 <select id="modelMode"><option value="auto">모두의 쥐피티 먼저, 안 되면 ChatGPT</option><option value="chatgpt">ChatGPT 만</option><option value="exaone">모두의 쥐피티 만</option></select></label></p>
   </details>
   <iframe id="bookFrame" title="스킬 목록과 내용"></iframe>
 </aside>
@@ -258,7 +282,7 @@ function keep() {
     </div>
   </section>
   <section>
-    <h2 id="chatTitle">대화창 (모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>) <span class="model fullOnly" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span><span id="tok" role="status"></span><span id="total"></span></span></h2>
+    <h2 id="chatTitle">대화창 <span class="onlyGpt">(ChatGPT) <span class="model">· 사용 중: ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span><span id="tok" role="status"></span><span id="total"></span></span></h2>
     <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button></div>
     <div id="chat"><div id="passRow" hidden><b id="passTitle"></b><p id="passHelp"></p><button id="passBtn" type="button">여권 올리기</button> <button id="passFake" type="button" class="gray" hidden>연습용 사진 쓰기</button><input id="passFile" type="file" accept="image/jpeg,image/png" hidden><p id="passMsg" class="muted" role="status"></p></div></div>
     <div class="row">
@@ -269,6 +293,7 @@ function keep() {
       <button type="button" data-mode="general" class="on" aria-pressed="true">일반</button>
       <button type="button" data-mode="skill" aria-pressed="false">SKILL</button>
       <button type="button" data-mode="vm" aria-pressed="false">모쥐</button>
+      <button type="button" data-mode="gpt" aria-pressed="false" title="내 ChatGPT 계정으로 답합니다. 모쥐 안의 Codex 가 돕니다" hidden>ChatGPT</button>
       <button type="button" id="fontBig" title="누를 때마다 글씨 크기가 바뀝니다">글씨: 크게</button>
       <button type="button" id="webOn" class="on" aria-pressed="true" title="기본은 질문을 네이버와 구글에서 찾아 답합니다(인사, 계산, 번역은 빼고). 누르면 필요할 때만 찾습니다.">웹 검색: 기본</button>
     </nav>
@@ -276,6 +301,7 @@ function keep() {
       <button type="button" data-place="vm">모쥐 (기본)</button>
       <button type="button" data-place="pc">이 PC</button>
     </div>
+    <div id="gptTools" class="skilltools" hidden><span id="gptWho" class="muted" role="status"></span> <button id="gptOut" class="gray" type="button" hidden>ChatGPT 로그아웃</button></div>
     <div id="skillTools" class="skilltools" hidden><button id="skillbook" class="gray" type="button" aria-expanded="false" aria-controls="book">스킬북 보기</button> <a id="makeSkill" class="btnlink" href="/web/skill-maker.html" target="_blank" rel="noopener">스킬 제작 v2</a></div>
     <div id="micRow"><button id="mic" type="button" aria-labelledby="micText" title="말한 음성은 Chrome 이 구글로 보내 글로 바꿉니다"><svg class="face" viewBox="17 19 74 74" aria-hidden="true"><path fill="#99ffdd" d="M19,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#99ffdd" d="M59,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#ff9db0" d="M25.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#ff9db0" d="M65.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#99ffdd" d="M36,43h36a11,11 0 0 1 11,11v11a11,11 0 0 1 -11,11h-19c-2,10 -11,16 -25,14c7,-1 11,-6 11,-14h-3a11,11 0 0 1 -11,-11v-11a11,11 0 0 1 11,-11z"/><path fill="#223344" d="M39.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#223344" d="M61.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#ffffff" d="M50.4,66h3.2v5.4h-3.2zM54.4,66h3.2v5.4h-3.2z"/><path fill="#ff9db0" d="M49.4,63.5a4.6,3.5 0 1 0 9.2,0a4.6,3.5 0 1 0 -9.2,0z"/><path fill="none" stroke="#223344" stroke-width="1.7" stroke-linecap="round" d="M44,64l-13,-2M44,67.5l-12,3M64,64l13,-2M64,67.5l12,3"/></svg><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 0 0-7 0v6A3.5 3.5 0 0 0 12 15zm6.5-3.5a6.5 6.5 0 0 1-13 0h-2a8.5 8.5 0 0 0 7.5 8.4V23h2v-3.1a8.5 8.5 0 0 0 7.5-8.4z"/></svg></i></button><span id="micText" role="status">눌러서 말하기</span></div>
     <div id="vmTools" hidden>
@@ -294,14 +320,14 @@ function keep() {
 </main>
 <dialog id="dlDlg" class="calm" style="width:min(460px,92vw)"><div class="dlLogo"><svg viewBox="17 21 74 72" width="104" height="101" aria-hidden="true"><path fill="#99ffdd" d="M19,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#99ffdd" d="M59,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#ff9db0" d="M25.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#ff9db0" d="M65.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#99ffdd" d="M36,43h36a11,11 0 0 1 11,11v11a11,11 0 0 1 -11,11h-19c-2,10 -11,16 -25,14c7,-1 11,-6 11,-14h-3a11,11 0 0 1 -11,-11v-11a11,11 0 0 1 11,-11z"/><path fill="#223344" d="M39.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#223344" d="M61.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#ffffff" d="M50.4,66h3.2v5.4h-3.2zM54.4,66h3.2v5.4h-3.2z"/><path fill="#ff9db0" d="M49.4,63.5a4.6,3.5 0 1 0 9.2,0a4.6,3.5 0 1 0 -9.2,0z"/><path fill="none" stroke="#223344" stroke-width="1.7" stroke-linecap="round" d="M44,64l-13,-2M44,67.5l-12,3M64,64l13,-2M64,67.5l12,3"/></svg><b>모두의 쥐피티</b><progress id="dlCalm" max="100" value="0" aria-label="준비하는 중"></progress></div><h3>스킬 받는 중</h3><ol id="dlSteps" style="line-height:1.8"></ol><p id="dlSlow" class="muted" style="margin:6px 0">모쥐 를 연결하는 데 1분 이상 걸릴 수 있습니다. 잠시 기다려 주세요.</p><p id="dlNet" style="margin:6px 0"></p><p id="dlChrome" style="margin:6px 0"></p><p id="dlGpt" style="margin:6px 0"></p><progress id="dlBar" max="100" value="0" style="width:100%"></progress><p id="dlText" role="status"></p><p id="dlTotal" style="margin:6px 0;font-weight:bold"></p><button id="dlClose" class="gray" hidden>닫기</button></dialog>
 <script type="module">
-import { vmResult, resultView } from "./vm-result.mjs";
+import { vmResult, resultView } from "./sheet/vm-result.mjs";
 import { makeMic } from "./mic.mjs";
 import { showText } from "./bold.mjs";
 const $ = (id) => document.getElementById(id);
 const HDR = 16;                 // 제어 블록 바이트 (ctrl: head, tail, 스냅샷 요청, 예약)
 const CAP = 1 << 16;
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);   // 이 PC 에서 연 화면인가. 아니면 VM 의 sudo 를 막는다 (WCPU 의 --nosuid)
-// 웹은 주소로 나눈다: localhost 는 모든 기능, 127.0.0.1 은 대화만(SKILL 과 Claude 없음). 앱(MODU_APP)은 127.0.0.1 이어도 모든 기능을 쓴다
+// 웹은 주소로 나눈다: localhost 는 모든 기능, 127.0.0.1 은 대화만(SKILL 과 ChatGPT 없음). 앱(MODU_APP)은 127.0.0.1 이어도 모든 기능을 쓴다
 const LITE = location.hostname === "127.0.0.1" && !window.MODU_APP;
 if (LITE) document.body.classList.add("lite");
 // 글씨 크기 (127.0.0.1 의 대화 화면). 처음부터 크게 보이고, 누를 때마다 바뀐다. 고른 크기는 이 브라우저에 남는다
@@ -315,8 +341,8 @@ const APP_G = !!window.MODU_G;   // 휴대폰 앱: 모쥐 는 이 탭이 아니�
 const BRIDGE = location.protocol === "https:" ? `${location.origin}/bridge` : `http://${location.hostname}:8790`;   // 페이지를 연 PC 의 브리지. 다른 PC 에서 HTTPS 로 열면 페이지 서버가 넘겨준다 (lan.mjs)
 let worker = null, shared = null, ctrl = null, data = null, restored = false;
 // VM 종류와 메모리. 스냅샷은 같은 구성에서만 이어 갈 수 있어 구성마다 파일을 따로 둔다 (예: debian-768)
-// 기본은 opencode-disk 스냅샷: 모두의 쥐피티 서버가 질문을 두 번 처리한 상태이고, 프로그램은 메모리가 아니라 디스크 그림(DISKS)에 있다. ?snap= (빈 값) 이면 프로그램이 없는 스냅샷
-const vmQs = new URLSearchParams(location.search), VM_DISTRO = vmQs.get("distro") === "none" ? "none" : "debian", VM_SNAP = /^[a-z0-9-]{1,20}$/.test(vmQs.get("snap") ?? "opencode-disk") ? vmQs.get("snap") ?? "opencode-disk" : "", VM_MEM = Math.min(Number(vmQs.get("mem")) || 2048, 3072);   // MiB. WCPU 는 32비트 주소 4 GiB 를 게스트와 나눠 쓴다
+// 기본은 opencode-codex 스냅샷(opencode-disk 에 Codex 를 더한 것): 모두의 쥐피티 서버가 질문을 두 번 처리한 상태이고, 프로그램은 메모리가 아니라 디스크 그림(DISKS)에 있다. ?snap= (빈 값) 이면 프로그램이 없는 스냅샷
+const vmQs = new URLSearchParams(location.search), VM_DISTRO = vmQs.get("distro") === "none" ? "none" : "debian", VM_SNAP = /^[a-z0-9-]{1,20}$/.test(vmQs.get("snap") ?? "opencode-codex") ? vmQs.get("snap") ?? "opencode-codex" : "", VM_MEM = Math.min(Number(vmQs.get("mem")) || 2048, 3072);   // MiB. WCPU 는 32비트 주소 4 GiB 를 게스트와 나눠 쓴다
 // 커널 JIT (ARM 코드를 WCPU 가 직접 실행하는 wasm 으로 바꾼다). 기본은 host: 블록을 브라우저 wasm 엔진이 실행한다. jit=1 은 WCPU 가 실행, jit=0 은 끔. 셋은 스냅샷이 서로 다르다 (host 의 블록은 SIMD 를 써서 WCPU 가 실행하지 못한다)
 const VM_JIT = vmQs.get("jit") === "0" ? false : vmQs.get("jit") === "1" ? true : "host";
 // CPU 수: 멀티코어 커널을 CPU 마다 워커 하나로 돌린다. 기본은 1개(기존 커널)다. 4개보다 스냅샷 복원이 빨라 첫 답이 일찍 나온다.
@@ -326,7 +352,7 @@ const CORES = navigator.hardwareConcurrency || 1;
 const VM_CPUS = vmQs.has("cpus") ? Math.min(16, CORES, Math.max(1, Number(vmQs.get("cpus")) | 0)) : 1;
 const SNAP_NAME = `${VM_DISTRO}-${VM_MEM}${VM_JIT === "host" ? "-host" : VM_JIT ? "-jit" : ""}${VM_CPUS > 1 ? `-smp${VM_CPUS}` : ""}${VM_SNAP && `-${VM_SNAP}`}`, SNAP_URL = `${BRIDGE}/snapshot?name=${SNAP_NAME}`;
 // 스냅샷은 만들 때 쓴 디스크 그림이 있어야 이어 갈 수 있다. 여기에 없는 스냅샷은 debian.erofs 를 쓴다
-const DISKS = { "opencode-disk": "debian-opencode.erofs" };
+const DISKS = { "opencode-codex": "debian-opencode-codex.erofs", "opencode-disk": "debian-opencode.erofs" };
 // snap=이름: 같은 구성의 다른 스냅샷. 파일은 snapshots/ 에 있어야 한다
 // 스냅샷 받기 진행 창: 단계별 목록과 막대. 받기가 끝나면 잠시 뒤 닫힌다
 const DL_STAGES = ["브리지에서 받기", "나눈 조각 받고 풀기", "입력 준비"];
@@ -813,7 +839,16 @@ function finishResult() {
   if (resBuf === null) return;
   const got = vmResult(resBuf, resCmds), cmds = resCmds, raw = got.text;
   if (!got.done && Date.now() - resFrom < RES_MS) { resTimer = setTimeout(finishResult, 1500); return; }
-  resBuf = null;
+  resBuf = null; drawResult(cmds, raw);
+}
+// 앱이 따로 돌리는 모쥐: 명령은 앱이 넣고(app/node/vmjobs.mjs), 여기서는 결과가 오기를 기다린다
+async function waitRan() {
+  for (const end = Date.now() + RES_MS + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 400))) {
+    const j = await postJson("/vm/results", { client: CLIENT }).catch(() => null); if (!j?.ran?.length) continue;
+    for (const x of j.ran) drawResult(x.commands, x.text); return;
+  }
+}
+function drawResult(cmds, raw) {
   const lines = raw.replace(ANSI_RE, "").split("\n").map((l) => l.replace(/\s+$/, ""))
     .filter((l) => l.trim() && !/\[\[save-/.test(l) && !/^[A-Za-z0-9+/=]{60,}$/.test(l) && !/base64 -d/.test(l) && !/^\s*-n \d+ \| /.test(l) && !/^'\s*done/.test(l));
   if (!lines.length) return;
@@ -846,7 +881,7 @@ function showTerm(on) {
 $("tog").onclick = () => { showTerm($("termSec").hidden); if (!$("termSec").hidden) { showBook(false); typeHere(); } };
 // 스킬북 패널: 스킬 목록. VM 버튼은 VM 메뉴 아래(vmTools)에 있다
 function showBook(on) {
-  if (on) $("bookFrame").src = "/skillbook/index.html?panel";   // 열 때마다 최신 내용
+  if (on) { $("bookFrame").src = "/skillbook/index.html?panel"; gptBook(); }   // 열 때마다 최신 내용
   $("book").hidden = !on;
   if (on) keyState();
   $("skillbook").textContent = on ? "스킬북 닫기" : "스킬북 보기";
@@ -862,6 +897,7 @@ function setMode(m) {
   for (const b of document.querySelectorAll(".modes button[data-mode]")) { const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
   // SKILL: 스킬북 패널은 열지 않는다. 질문을 보낼 때 브리지가 스킬을 먼저 찾는다
   $("skillTools").hidden = mode !== "skill";   // 스킬북 보기, 스킬 제작은 SKILL 을 골랐을 때만
+  document.body.classList.toggle("gpt", mode === "gpt"); $("gptTools").hidden = mode !== "gpt"; if (mode === "gpt") gptState();
   $("vmTools").hidden = mode !== "vm";   // 모두의 쥐피티 VM(시작, 스냅샷, 끄기)은 VM 을 골랐을 때만
   if (mode === "skill") { showTerm(false); showBook(false); }
   else if (mode === "vm") {
@@ -871,6 +907,7 @@ function setMode(m) {
   else { showBook(false); showTerm(false); }
 }
 for (const b of document.querySelectorAll(".modes button[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
+document.querySelector("[data-mode=gpt]").hidden = !LOCAL;   // 이 기기의 계정이라 다른 기기에서 연 화면에는 없다
 let webOn = localStorage.getItem("web-search") !== "auto";   // 기본은 웹 검색. 끄면 필요할 때만
 const showWebOn = () => { $("webOn").classList.toggle("on", webOn); $("webOn").setAttribute("aria-pressed", String(webOn)); $("webOn").textContent = `웹 검색${LITE ? "\n" : ": "}${webOn ? "기본" : LITE ? "가끔" : "필요할 때"}`; };
 $("webOn").onclick = () => { webOn = !webOn; localStorage.setItem("web-search", webOn ? "on" : "auto"); showWebOn(); };
@@ -937,7 +974,6 @@ function keyState() {
   $("keyNow").textContent = mine ? "내 키 사용 중" : !sharedKey ? "내 키 없음: 키를 넣어야 답을 받을 수 있습니다" : `내 키 없음: 공용키 사용${many}`;
   $("keyDel").hidden = !mine; $("whoseKey").textContent = mine ? " · 내 키" : sharedKey ? " · 공용 키" : " · 키 없음";
 }
-// Claude 구독 로그인: 이 PC 에서만 보인다. 로그인 자체는 Claude Code 의 공식 절차가 맡는다
 // 다른 기기의 스킬은 그 기기의 VM 안에서 도는 브리지가 한다. 켜진 뒤에는 대화 요청을 VM 으로 바로 보낸다
 const guest = { up: false, skill: false };
 const toGuest = (path) => guest.up && guest.skill && !!net?.ask && /^\/chat\b/.test(path);
@@ -958,23 +994,14 @@ async function readyGuest(show) {
   return guest.up ? null : "모쥐 의 브리지가 켜지지 않았습니다. 모쥐 터미널의 출력을 확인해 주세요.";
 }
 const postJson = (path, body) => callBridge(path, body).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; });
-let claudeTimer = 0;
-function showClaude(s) {
-  $("claudeBox").hidden = false;
-  $("claudeState").textContent = !s.installed ? "(Claude Code 가 설치되어 있지 않음)" : s.loggedIn ? `(로그인됨${s.plan ? `, ${s.plan}` : ""})` : s.waiting ? "(로그인 기다리는 중)" : "(로그인 필요)";
-  $("claudeLogin").hidden = !s.installed || s.loggedIn; $("claudeLogin").disabled = s.waiting;
-  $("claudeMsg").textContent = s.waiting ? "새로 열린 Anthropic 페이지에서 로그인하고 승인해 주세요." : s.loggedIn ? "" : s.failed ?? "";
-  clearTimeout(claudeTimer);
-  if (s.waiting) claudeTimer = setTimeout(claudeStatus, 3000);
+// 스킬북의 ChatGPT: 로그인은 대화창의 ChatGPT 와 같은 것을 쓴다. 모쥐 가 꺼져 있어도 로그인했는지는 안다
+function showGptBook(login) {
+  if (LITE || login === null) return; $("gptBook").hidden = false; $("gptBookState").textContent = login ? "(로그인됨)" : "(로그인 필요)"; $("gptBookOut").hidden = !login;
+  if (login) $("gptBookLogin").replaceChildren(); else if (!$("gptBox") || !$("gptBookLogin").contains($("gptBox"))) showGptLogin(undefined, false, $("gptBookLogin"));
 }
-async function claudeStatus() {
-  if (LITE) return;
-  const r = await fetch(`${BRIDGE}/claude/status`).catch(() => null);
-  if (r?.ok) showClaude(await r.json());
-}
-$("claudeLogin").onclick = () => { $("claudeLogin").disabled = true; postJson("/claude/login", {}).then(showClaude).catch((e) => { $("claudeMsg").textContent = e.message; $("claudeLogin").disabled = false; }); };
-$("modelMode").onchange = () => postJson("/settings/model", { mode: $("modelMode").value }).then(() => { $("claudeMsg").textContent = "저장했습니다."; showModel(); }).catch((e) => { $("claudeMsg").textContent = e.message; });
-claudeStatus();
+const gptBook = () => LITE ? null : fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((j) => showGptBook(j.chatgpt ? j.chatgpt.login : null)).catch(() => {});
+$("gptBookOut").onclick = () => $("gptOut").onclick();
+$("modelMode").onchange = () => postJson("/settings/model", { mode: $("modelMode").value }).then(() => { $("modelMsg").textContent = "저장했습니다."; showModel(); }).catch((e) => { $("modelMsg").textContent = e.message; });
 // 브라우저 확장 릴레이가 응답하는지 30초마다 본다. 확장이 붙었는지는 아직 알 수 없다
 // 다른 기기에서 연 화면: 스킬은 이 기기의 Chrome 에서 돈다. 확장은 이 서버의 8080 을 거쳐 이 화면의 VM 안에 있는 릴레이에 붙는다
 const relayPort = location.port || "443";
@@ -1002,7 +1029,7 @@ function showPair(again) {
       said.textContent = "연결 코드를 만드는 중…";
       const j = await myChrome("/browser/pair"); if (!j.code) throw new Error(j.error ?? "연결 코드를 받지 못했습니다");
       while (list.children.length > 2) list.lastChild.remove();
-      step("확장 아이콘 → Options 를 열고 Pair with a code 를 누릅니다.");
+      step("확장 아이콘 → Options 를 열고 맨 아래 Advanced 를 누릅니다.");
       step("Relay address 에 ", bold(`${location.hostname}:${relayPort}`), ", Pairing code 에 ", bold(j.code), " 를 넣고 Connect 를 누릅니다.");
       for (let n = 0; n < 310 && box.isConnected; n++) {
         said.textContent = "Chrome 이 연결되기를 기다리는 중… (10분 안에 넣어 주세요)"; await new Promise((r) => setTimeout(r, 2000));
@@ -1038,14 +1065,14 @@ async function browserState() {
 setTimeout(browserState); setInterval(browserState, 30000);
 // 실제로 답하는 모델: 내 키가 있으면 EXAONE, 없으면 브리지 설정(.env 의 LOCAL_MODEL)
 // claude-opus-5-6 → Claude Opus 5.6
-const modelName = (id) => id.split("+").map((m) => m === "k-exaone" ? "모두의 쥐피티 (K-EXAONE)" : m === "code" ? "코드 실행 (모두의 쥐피티 없이)" : m.replace(/^claude-?(\w*)-?(\d+)?-?(\d{1,2})?(-.*)?$/, (_, n, a, b) => ["Claude", n && n[0].toUpperCase() + n.slice(1), a && (b ? `${a}.${b}` : a)].filter(Boolean).join(" "))).join(" + ");
+const modelName = (id) => id.split("+").map((m) => m === "k-exaone" ? "모두의 쥐피티 (K-EXAONE)" : m === "chatgpt" ? "ChatGPT (내 계정)" : m === "code" ? "코드 실행 (모두의 쥐피티 없이)" : m.replace(/^claude-?(\w*)-?(\d+)?-?(\d{1,2})?(-.*)?$/, (_, n, a, b) => ["Claude", n && n[0].toUpperCase() + n.slice(1), a && (b ? `${a}.${b}` : a)].filter(Boolean).join(" "))).join(" + ");
 async function showModel() {
   const j = await fetch(`${BRIDGE}/settings${myKey() ? "?mykey=1" : ""}`).then((r) => r.json()).catch(() => null);
   if (j?.mode) $("modelMode").value = j.mode;
   if (j) { setToday(j.today); if (LITE && idle) setStatus("입력 대기"); }
   if (j) { stored = !!j.myKey; quota = j.quota ?? null; sharedKey = j.shared !== false; $("shareRow").hidden = !j.share; if (j.share) $("shareMode").value = j.share; }
   keyState();
-  $("model").textContent = modelName(j?.model ?? "k-exaone") + (j?.model?.startsWith("claude") ? " (구독)" : "");
+  $("model").textContent = modelName(j?.model ?? "k-exaone");
 }
 moveKey().then(showModel);
 $("keyOpen").onclick = () => { $("keyMsg").textContent = ""; $("shareMsg").textContent = ""; fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((s) => { if (s.share) $("shareMode").value = s.share; }).catch(() => {}); $("keyDlg").showModal(); $("keyIn").focus(); };
@@ -1299,8 +1326,10 @@ function showMirror(d) {
     $("mirrorPic").hidden = !d.image;
     if (d.image) { $("mirrorImg").src = d.image; $("mirrorImg").alt = terms ? "ESTA 약관 화면. 선택 항목에 표시가 있음" : `ESTA 탭 화면. ${d.buttons.find((b) => d.hints?.[b] === "go") ?? ""} 버튼에 표시가 있음`; }
     $("mirrorAbout").hidden = !d.about; $("mirrorAbout").textContent = d.about ?? "";
-    $("mirrorAlert").hidden = !d.alert;
-    $("mirrorAlert").textContent = d.alert ? `사이트 경고: ${d.alert}\n${/no face/i.test(d.alert) ? "올린 사진에서 얼굴을 찾지 못했습니다." : "올린 사진에 여러 얼굴이 있습니다."} 다른 사진으로 다시 고르는 것이 좋습니다.` : "";
+    const hp = d.helper, tips = hp ? [`${hp.by ? `${hp.by}: ` : ""}${hp.why}`, ...hp.fix.map((x) => `• ${x}`)].join("\n") : "";   // 사진 경고를 AI 가 읽고 풀어 준 글
+    if (hp && !hp.problem) { $("mirrorAbout").hidden = false; $("mirrorAbout").textContent = tips; }
+    $("mirrorAlert").hidden = !d.alert && !hp?.problem;
+    $("mirrorAlert").textContent = hp?.problem ? `${d.alert ? `사이트 경고: ${d.alert}\n` : ""}${tips}` : d.alert ? `사이트 경고: ${d.alert}\n${/no face/i.test(d.alert) ? "올린 사진에서 얼굴을 찾지 못했습니다." : "올린 사진에 여러 얼굴이 있습니다."} 다른 사진으로 다시 고르는 것이 좋습니다.` : "";
     $("mirrorBody").textContent = d.body.join("\n\n");
     // 창 안의 입력란: 지금 값은 그림에 보인다. 틀릴 때만 고칠 값을 적는다
     $("mirrorFields").replaceChildren(...(d.fields ?? []).map((f) => {
@@ -1558,16 +1587,17 @@ for (const d of document.querySelectorAll("dialog")) movable(d);
 $("noticeClose").onclick = () => $("notice").close();
 // 완성한 스킬 보내기 (ui/share.mjs). 처음 한 번 묻고, 자동을 고르면 그 뒤로는 보냈다고만 알린다
 let shareNow = null;
-const shareSaid = (j) => { const t = j.sent ? `"${j.sent}" 스킬을 보냈습니다. 검토를 마치면 다른 사람도 쓸 수 있습니다. 🔑 버튼에서 끌 수 있습니다.` : j.later ? `"${j.later}" 스킬을 지금 보내지 못했습니다. 다음에 켤 때 다시 보냅니다.` : ""; if (!t) return; const p = document.createElement("p"); p.className = "muted"; p.textContent = t; $("chat").append(p); p.scrollIntoView({ block: "nearest" }); };
+const shareSaid = (j) => { const t = j.only ? j.sent ? `"${j.sent}" 를 실행하다 난 오류를 모아 보냈습니다. 고치는 데 씁니다. 🔑 버튼에서 끌 수 있습니다.` : `"${j.later}" 의 오류를 지금 보내지 못했습니다. 다음에 켤 때 다시 보냅니다.` : j.sent ? `"${j.sent}" 스킬과 연습 사이트${j.video ? ", 동영상" : ""}${j.video ? "을" : "를"} 보냈습니다. 검토를 마치면 다른 사람도 쓸 수 있습니다. 🔑 버튼에서 끌 수 있습니다.` : j.later ? `"${j.later}" 스킬을 지금 보내지 못했습니다. 다음에 켤 때 다시 보냅니다.` : ""; if (!t) return; const p = document.createElement("p"); p.className = "muted"; p.textContent = t; $("chat").append(p); p.scrollIntoView({ block: "nearest" }); };
 async function shareNext() {
   if (!LOCAL) return; const j = await postJson("/share/next", { client: CLIENT }).catch(() => ({})); if (!j.ask) return shareSaid(j);
   shareNow = j.ask; const odd = j.ask.why.length > 0; $("shareWhy").hidden = !odd; $("shareWhy").textContent = odd ? `개인정보로 보이는 것이 있습니다: ${j.ask.why.join(", ")}. 아래 내용을 꼭 확인해 주세요.` : "";
-  $("shareText").textContent = `"${j.ask.title}" 스킬입니다. 스킬 이름, 순서, 규칙, 예시 답, 연습 사이트의 칸 이름을 보냅니다. 적은 답, 대화, 화면 그림은 보내지 않습니다. 보낸 스킬은 검토를 거쳐 누구나 볼 수 있게 공개될 수 있습니다. 이름이나 주소를 스킬에 적었다면 보내지 마세요.`;
-  $("shareBody").textContent = j.ask.text; $("shareMore").open = odd; $("shareAuto").hidden = odd || j.ask.auto; if (!$("shareDlg").open) $("shareDlg").showModal();
+  $("shareTitle").textContent = j.ask.only ? "실행하다 난 오류를 보내 고치게 할까요?" : "완성한 스킬을 보내 다른 사람도 쓰게 할까요?";
+  $("shareText").textContent = j.ask.only ? `"${j.ask.title}" 를 실행하는 동안 난 오류 ${j.ask.errors}건을 모두의 쥐피티 만드는 곳에 메일로 보냅니다. 오류 이유와 화면 제목, 버튼 이름만 보냅니다. 적은 답, 대화, 사진은 보내지 않습니다.` : `"${j.ask.title}" 스킬입니다. 스킬 이름, 순서, 규칙, 예시 답, 칸 이름으로 만든 연습 사이트를 메일로 보냅니다. 적은 답은 보내지 않습니다.${j.ask.video ? " 실행 동영상도 보낼 수 있습니다. 적은 값은 지웠지만 화면 글자가 보이니 먼저 확인해 주세요." : ""} 보낸 스킬은 검토를 거쳐 누구나 볼 수 있게 공개될 수 있습니다. 이름이나 주소를 스킬에 적었다면 보내지 마세요.${j.ask.errors ? ` 실행 중에 난 오류 ${j.ask.errors}건(이유, 화면 제목, 버튼 이름)도 함께 보냅니다. 오류는 공개하지 않습니다.` : ""}`;
+  $("shareFilm").hidden = !j.ask.video; $("shareVideo").checked = !!j.ask.video; $("shareSee").href = `${BRIDGE}/manual/run?id=${encodeURIComponent(j.ask.id)}`; $("shareBody").textContent = j.ask.text; $("shareMore").open = odd; $("shareAuto").hidden = odd || j.ask.auto; if (!$("shareDlg").open) $("shareDlg").showModal();
 }
 async function sharePick(choice) {
   const id = shareNow?.id; shareNow = null; if ($("shareDlg").open) $("shareDlg").close(); if (!id) return;
-  try { shareSaid(await postJson("/share/choose", { client: CLIENT, id, choice })); } catch (e) { const p = document.createElement("p"); p.className = "muted"; p.textContent = `스킬을 보내지 못했습니다: ${e.message}`; $("chat").append(p); }
+  try { shareSaid(await postJson("/share/choose", { client: CLIENT, id, choice, video: !$("shareFilm").hidden && $("shareVideo").checked })); } catch (e) { const p = document.createElement("p"); p.className = "muted"; p.textContent = `스킬을 보내지 못했습니다: ${e.message}`; $("chat").append(p); }
 }
 $("shareAuto").onclick = () => sharePick("auto"); $("shareOnce").onclick = () => sharePick("once"); $("shareNo").onclick = () => sharePick($("shareAuto").hidden ? "skip" : "never"); $("shareDlg").addEventListener("cancel", () => { shareNow = null; });
 $("shareMode").onchange = () => postJson("/share/setting", { mode: $("shareMode").value }).then(() => { $("shareMsg").textContent = "저장했습니다"; }, () => { $("shareMsg").textContent = "저장하지 못했습니다"; });
@@ -1604,6 +1634,7 @@ function showPassport(on, kind = "passport") {
 showPassport(sessionStorage.getItem("passport") === CLIENT, sessionStorage.getItem("photoKind") ?? "passport");
 // 제작 화면의 "대화창에서 실행": 말만 채워 두고 보내기는 사용자가 누른다
 const wantRun = new URLSearchParams(location.search).get("run");
+if (location.hash === "#gpt" && !LITE) setTimeout(() => { showBook(true); $("gptBook").open = true; });   // 스킬 제작 화면의 "ChatGPT 로그인"
 if (wantRun) { $("msg").value = `${wantRun.slice(0, 60)} 실행`; $("msg").focus(); history.replaceState(null, "", location.pathname); }
 // 여권 사진: 브리지에 잠깐 맡기고, VM 이 ESTA 탭에 올리면 지워진다
 $("passBtn").onclick = () => { if (!$("ask").disabled) $("passFile").click(); };
@@ -1807,9 +1838,9 @@ async function heldAnswer(sig) {
   return null;
 }
 async function ask(choice, auto, passport, extra) {
-  const v = auto ? auto : choice ? `팝업에서 "${choice}" 선택` : $("msg").value.trim();
+  const v = extra?.again ? extra.again : auto ? auto : choice ? `팝업에서 "${choice}" 선택` : $("msg").value.trim();
   if (!v || $("ask").disabled) return;
-  if (!choice && !auto) $("msg").value = "";
+  if (!choice && !auto && !extra?.again) $("msg").value = "";
   later = null;   // 사용자가 다른 말을 보냈으면 자동 진행은 없던 일로 한다
   archive();
   const mine = addMsg("나", v), startShot = !choice && !auto && v.length < 60 && !/\d{4}|@/.test(v) ? pageCopy(mine.cloneNode(true)) : null;
@@ -1819,13 +1850,14 @@ async function ask(choice, auto, passport, extra) {
   $("ask").hidden = true; $("askStop").hidden = false; $("askStop").disabled = false; $("askStop").textContent = "멈추기";
   const asked = Date.now(); let got = null;
   let goOn = false, seen = null, needHelp = false;   // 준비물 정리가 끝나면 묻지 않고 신청 화면까지 이어 간다
-  const pending = addMsg("모두의 AI에서 응답", ""), wait = document.createElement("span");   // 기다리는 동안에만 안내를 5초마다 바꿔 보인다
-  wait.className = "slow"; const slow = () => { wait.textContent = ` (${SLOW[Math.floor((Date.now() - asked) / 5000) % SLOW.length]})`; }; slow(); pending.firstChild.append(wait);
+  const byGpt = mode === "gpt" && !choice && !auto && passport === undefined, pending = addMsg(byGpt ? "ChatGPT 응답" : "모두의 AI에서 응답", ""), wait = document.createElement("span");   // 기다리는 동안에만 안내를 5초마다 바꿔 보인다
+  wait.className = "slow"; const slow = () => { wait.textContent = ` (${byGpt ? SLOW[1] : SLOW[Math.floor((Date.now() - asked) / 5000) % SLOW.length]})`; }; slow(); pending.firstChild.append(wait);
   const answer = pending.lastChild, view = thinkView(pending, !!choice || /^.{1,60}(실행|시작|진행)/.test(v));   // ESTA 는 진행 과정을 펼쳐 둔다
   const timer = setInterval(() => { slow(); view.label(); pullSteps(view); }, 700);
   try {
     // 새 일은 고른 실행 위치에서 한다. VM 이 준비되지 않으면 몰래 이 PC 로 넘기지 않고 까닭을 알린다. 하던 일의 다음 걸음은 시작한 곳에서 이어진다
     // 다른 기기의 SKILL 은 그 기기의 Chrome 에서 돌아야 해서 VM 을 기다리지 않는다
+    if (byGpt) { await askGpt(v, answer, view, tell, orStop, sig); return; }
     const fresh = !choice && (!auto || extra?.start), skillAsk = !LOCAL && (mode === "skill" || !!extra?.start);
     if (!LOCAL && fresh) guest.skill = skillAsk && vmQs.get("vm") !== "0";
     if (fresh && guest.skill) {
@@ -1869,7 +1901,8 @@ async function ask(choice, auto, passport, extra) {
     if (r.ok && (j.call?.length || j.call_allow)) showCalls(answer, j.call, j.call_allow, v);
     if (r.ok && j.sms) showSms(answer, j.sms);
     if (j.need_chrome && !LOCAL) showPair(choice ? null : v);
-    if (j.model) $("model").textContent = modelName(j.model) + (j.model.startsWith("claude") ? " (구독)" : "");
+    if (j.model === "chatgpt" && pending.isConnected) pending.firstChild.firstChild.textContent = "ChatGPT 응답";
+    if (j.model) $("model").textContent = modelName(j.model);
     if (j.skill_title) { app = j.skill_title; $("infoTitle").textContent = `${app}에 필요한 정보`; }
     if (r.ok) showPassport(!!(j.want_selfie || j.want_passport), j.want_selfie ? "selfie" : "passport");
     if (j.fields?.length && !j.prep) showInfo(j.fields, !j.dialog);   // 물어볼 정보가 있으면 입력 팝업을 먼저 띄운다
@@ -1879,6 +1912,8 @@ async function ask(choice, auto, passport, extra) {
     if (j.dialog) showMirror(j.dialog);
     if (j.go) goButton();
     if (j.notice) showNotice(j.notice);
+    if (r.ok && j.remake) { const a = document.createElement("a"); a.className = "btnlink"; a.style.cssText = "display:inline-block;margin:8px 0;font-size:18px"; a.target = "_blank"; a.rel = "noopener"; a.href = `/web/skill-maker.html?id=${encodeURIComponent(j.remake)}&fix=1`; a.textContent = "사이트가 바뀐 것 같습니다. AI 가 스킬 제작창에서 다시 만들기"; answer.after(a); }
+    if (r.ok && APP_G && !worker && j.sent?.length) waitRan();
     if (r.ok && j.skill_title && !j.dialog && !j.fields?.length) shareNext();
     if (j.manual && j.started && startShot) sendShot({ kind: "start", title: "", fields: [], html: startShot });
     shotFor(j);
@@ -1908,6 +1943,53 @@ async function ask(choice, auto, passport, extra) {
   }
 }
 $("ask").onclick = () => ask();
+// ChatGPT: 모쥐 안의 Codex 에게 시켜 두고 끝날 때까지 물어본다
+const gptCall = (op, body = {}) => postJson(`/chatgpt/${op}`, { client: CLIENT, ...body });
+let gptThread = null;
+async function gptState() { const s = await gptCall("state").catch(() => null); $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "내 ChatGPT 계정으로 답합니다" : "질문하면 로그인을 안내합니다"; $("gptOut").hidden = !s?.login; }
+$("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; $("gptOut").disabled = false; gptState(); gptBook(); };
+async function askGpt(v, answer, view, tell, orStop, sig) {
+  const why = await orStop(readyVmSkill(tell)); if (why) { answer.textContent = why; return; }
+  tell("ChatGPT 에 묻는 중…");
+  const r = await orStop(gptCall("ask", { text: v, thread: gptThread }));
+  if (r.need_login) { answer.parentElement.firstChild.firstChild.textContent = "안내"; answer.textContent = "ChatGPT 로그인이 필요합니다."; showGptLogin(v); return; }
+  let seen = 0, j = null, lost = 0;
+  sig.addEventListener("abort", () => gptCall("stop").catch(() => {}), { once: true });
+  for (;; await orStop(new Promise((f) => setTimeout(f, 800)))) {
+    try { j = (await orStop(gptCall("state"))).job; lost = 0; } catch (e) { if (sig.aborted || ++lost > 20) throw e; continue; }
+    if (!j || j.id !== r.id) { answer.textContent = "모쥐 가 새로 켜져 답을 받지 못했습니다. 다시 물어봐 주세요."; return; }
+    for (; seen < j.steps.length; seen++) view.add({ t: Date.now(), kind: "tool", text: j.steps[seen] });
+    if (j.text) tell(j.text);
+    if (j.done) break;
+  }
+  gptThread = j.thread ?? gptThread;
+  showText(answer, j.error ? `${j.text ? `${j.text}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text || "(빈 응답)");
+  if (/log(ged)? ?in|unauthorized|401|sign in|refresh token/i.test(j.error ?? "")) showGptLogin(v, true);
+}
+/** 로그인: 일회용 코드를 보여 주고 OpenAI 의 화면을 Chrome 에서 연다. 비밀번호는 OpenAI 의 화면에만 넣는다 */
+function showGptLogin(again, renew = false, home = null) {
+  $("gptBox")?.remove();
+  const box = home ? document.createElement("div") : addMsg("안내", ""), body = home ? box : box.lastChild, p = document.createElement("p"), row = document.createElement("div"), go = document.createElement("button"), said = document.createElement("p"); box.id = "gptBox"; if (home) { home.append(box); p.hidden = true; } row.className = "row"; said.setAttribute("role", "status");
+  p.textContent = "내 ChatGPT 계정으로 답을 받습니다. 요금제의 사용 한도에서 쓰입니다. 로그인 정보는 이 기기에만 보관합니다."; go.type = "button"; go.textContent = "ChatGPT 로그인"; row.append(go); body.append(p, row, said);
+  go.onclick = async () => {
+    go.disabled = true; said.textContent = "코드를 받는 중…";
+    try {
+      const why = await readyVmSkill((t) => { said.textContent = t; }); if (why) throw new Error(why); said.textContent = "코드를 받는 중…";
+      if (renew) await gptCall("logout"); let s = await gptCall("login"), shown = null;
+      for (;; await new Promise((f) => setTimeout(f, 1500))) {
+        if (!box.isConnected) { gptCall("cancel").catch(() => {}); return; }
+        s = await gptCall("state").catch(() => s);
+        if (s.login) { row.remove(); p.textContent = "ChatGPT 에 로그인했습니다."; said.textContent = ""; gptState(); gptBook(); if (again && !$("ask").disabled) ask(undefined, undefined, undefined, { again }); return; }
+        if (s.device && s.device.code !== shown) {
+          shown = s.device.code; const code = document.createElement("b"), a = document.createElement("a"); code.textContent = shown; code.style.cssText = "font-size:1.5em;letter-spacing:.08em;user-select:all"; a.href = s.device.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.className = "btnlink"; a.textContent = "코드를 복사하고 로그인 화면 열기"; a.onclick = () => { navigator.clipboard?.writeText(shown).catch(() => {}); };
+          row.replaceChildren(code, a); said.textContent = `열린 OpenAI 화면에서 로그인하고 이 코드를 넣으세요(15분 안에). 마치고 이 화면으로 돌아오면 ${home ? "로그인이 끝납니다" : "이어서 답합니다"}. 코드를 남에게 알려 주지 마세요.`; const set = document.createElement("a"); set.href = "https://chatgpt.com/#settings/Security"; set.target = "_blank"; set.rel = "noopener noreferrer"; set.textContent = "ChatGPT 보안 설정"; said.append(" \"Enable device code sign-in\" 이라고 나오면 ", set, "에서 장치 코드 로그인(Codex)을 켠 뒤 다시 로그인하세요.");
+        }
+        if (!s.waiting) throw new Error(s.failed ?? "로그인이 끝나지 않았습니다");
+      }
+    } catch (e) { row.replaceChildren(go); go.disabled = false; said.textContent = `로그인하지 못했습니다: ${e.message}`; }
+  };
+  if (!home) $("chat").scrollTop = $("chat").scrollHeight;
+}
 // 일반 대화는 말이 끝나면 바로 보낸다. SKILL 과 모쥐 는 일을 시키는 것이라 글만 적어 두고 사용자가 확인해 보낸다
 makeMic({ Rec: window.SpeechRecognition ?? window.webkitSpeechRecognition, button: $("mic"), label: $("micText"), idle: LITE ? "" : undefined, input: $("msg"), busy: () => $("ask").disabled, onBusy: stopAsk, onDone: () => { if (document.querySelector(".modes .on[data-mode]")?.dataset.mode === "general" && !$("ask").disabled) ask(); else $("msg").focus(); } });
 function showView(j) {
@@ -1934,7 +2016,7 @@ async function restoreLast(claim) {
   if (!j || $("ask").disabled || $("chat").querySelector(".msg")) return;
   recOn = true;   // 새로 고친 뒤에도 이어서 모은다. 설명서를 끈 스킬이면 브리지가 받지 않는다
   if (j.skill_title) { app = j.skill_title; $("infoTitle").textContent = `${app}에 필요한 정보`; }
-  if (j.model) $("model").textContent = modelName(j.model) + (j.model.startsWith("claude") ? " (구독)" : "");
+  if (j.model) $("model").textContent = modelName(j.model);
   foldable(addMsg("마지막 답 (새로 고침 전)", j.text ?? "ESTA 탭에 열려 있던 창입니다.").lastChild);
   showView(j); watchFrom(j);
 }
@@ -1988,6 +2070,7 @@ if (LOCAL && kept) postJson("/chat/held", { client: CLIENT }).then((j) => { if (
   <h2 id="shareTitle">완성한 스킬을 보내 다른 사람도 쓰게 할까요?</h2>
   <p id="shareWhy" role="alert" style="font-weight:bold" hidden></p>
   <p id="shareText"></p>
+  <p id="shareFilm" hidden><label><input id="shareVideo" type="checkbox"> 실행 동영상도 보내기</label> · <a id="shareSee" target="_blank" rel="noopener">동영상 받아 보기</a></p>
   <details id="shareMore"><summary>보낼 내용 보기</summary><pre id="shareBody" tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:38vh;overflow:auto;font:inherit;font-size:17px;background:#f4f5f8;color:#111;padding:10px"></pre></details>
   <div class="btns" style="flex-wrap:wrap"><button id="shareAuto" type="button">앞으로 자동으로 보내기</button> <button id="shareOnce" type="button">이번만 보내기</button> <button id="shareNo" class="gray" type="button">보내지 않기</button></div>
 </dialog>

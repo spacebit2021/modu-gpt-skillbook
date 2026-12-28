@@ -1,4 +1,4 @@
-// 스킬 제작 화면의 "버그 고치기": Claude 가 opencode 로 코드의 복사본을 고치고, 시험을 통과한 것만 사용자가 눌러 적용한다.
+// 스킬 제작 화면의 "버그 고치기": 고른 AI 가 opencode 로 코드의 복사본을 고치고, 시험을 통과한 것만 사용자가 눌러 적용한다.
 // 모델은 복사본 안의 글만 읽고 고친다. 셸, 웹, 브라우저, 복사본 밖의 파일은 쓰지 못한다. 시험, 적용, 되돌리기는 이 코드가 한다.
 import { execFile, spawn } from "node:child_process";
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ const DIRS = ["boot-wcpu/ui", "boot-wcpu/web", "boot-wcpu/skillbook", "boot-wcpu
 // 비밀번호, 진행 상태, 실행 기록은 복사하지 않는다. skillbook/code 는 브리지가 켜질 때 다시 만든다
 const SKIP = [/\.env$/, /ui\/(?:local|esta-sessions|skill-counts|skill-runs|skill-results|guest-uses|chat_test)\.json/, /ui\/run-frames(?:\/|$)/, /skillbook\/(?:code|practice)(?:\/|$)/, /skillbook\/esta-log\.md$/, /\.prev(?:\.|$)/, /node_modules/, /web\/tls(?:\/|$)/];
 // 안전 장치: 모델이 고칠 수 없다
-const LOCKED = [/(?:ui\/browse-gate|web\/lan)(?:\.test)?\.mjs$/, /ui\/(?:perm|fixer|fix-restart|claude-login|userkey|counter|passport)(?:\.test)?\.mjs$/, /policy\.json$/];
+const LOCKED = [/(?:ui\/browse-gate|web\/lan)(?:\.test)?\.mjs$/, /ui\/(?:perm|fixer|fix-restart|chatgpt|model-choice|userkey|counter|passport)(?:\.test)?\.mjs$/, /policy\.json$/];
 const GUARDS = ["fromOurPage(", "fromPage(", "isPrivate(", "thisPc(", "isLocal(", "decide(", "practicePolicy(", "loadPolicy(", "effect: \"ask\"", "allowedOrigins", "content-security-policy"];
 const slash = (s) => String(s).replaceAll("\\", "/"), sha = (b) => createHash("sha256").update(b).digest("hex");
 export const copies = (file) => !SKIP.some((r) => r.test(slash(file)));
@@ -106,7 +106,7 @@ export function makeFixer({ root, home, req, register, start, url, busy = async 
     return { why: t.why ?? {}, tests: { pass: t.pass, bad, added: Math.max(0, t.pass - mine.before.pass) }, changes: c.list, blocked: c.blocked, clean: c.list.length > 0 && !bad.length && !c.blocked.length, tested: t.pass > mine.before.pass };
   }
   async function talk(text) {
-    const old = new Set((await req("GET", `/api/session/${job.sid}/message`))?.data?.map((m) => m.id)), mine = job, seen = new Set(), told = new Set(), limit = mine.model === "claude" ? minutes : slowMinutes, until = mine.model === "claude" ? Date.now() + minutes * 60000 : mine.until; let edited = mine.again ? Date.now() : 0, looked = 0, last = null, looking = false, wait = mine.again ? 6 : 1;   // 되물은 뒤에는 아직 고치지 않았어도 길게(6배) 기다렸다가 본다
+    const old = new Set((await req("GET", `/api/session/${job.sid}/message`))?.data?.map((m) => m.id)), mine = job, seen = new Set(), told = new Set(), limit = mine.model === "chatgpt" ? minutes : slowMinutes, until = mine.model === "chatgpt" ? Date.now() + minutes * 60000 : mine.until; let edited = mine.again ? Date.now() : 0, looked = 0, last = null, looking = false, wait = mine.again ? 6 : 1;   // 되물은 뒤에는 아직 고치지 않았어도 길게(6배) 기다렸다가 본다
     await req("POST", `/api/session/${mine.sid}/prompt`, { text });
     for (let idle = 0; idle < 3;) {
       // 고친 뒤 25초 동안 더 고치지 않으면 시험해 보고, 통과한 상태를 따로 남긴다
@@ -114,13 +114,13 @@ export function makeFixer({ root, home, req, register, start, url, busy = async 
         const at = edited; looking = true;
         check(mine).then(async (r) => { if (edited !== at) return; last = { ...r, at }; if (r.clean) { await mirror(join(mine.dir, "work"), join(mine.dir, "good")); mine.good = edited === at; if (!mine.good) return; note(`중간 확인: 시험 ${r.tests.pass}개 통과`); } }).catch((e) => console.error("중간 확인 실패:", e.message)).finally(() => { looked = at; looking = false; });
       }
-      if (mine.model !== "claude" && last?.at === edited && enough({ ...last, quiet: (Date.now() - edited) / wait }, pace)) {
+      if (mine.model !== "chatgpt" && last?.at === edited && enough({ ...last, quiet: (Date.now() - edited) / wait }, pace)) {
         if (!last.tested && !mine.nagged) { await req("POST", `/api/session/${mine.sid}/interrupt`).catch(() => {}); mine.nagged = mine.cut = true; return ""; }   // 새 시험이 없으면 반쪽만 고친 것일 수 있다
         await req("POST", `/api/session/${mine.sid}/interrupt`).catch(() => {}); note("고친 것이 시험을 통과해 여기서 마침"); mine.ended = true;
         return "모두의 쥐피티가 고친 것을 브리지가 시험해 보고, 통과해서 마쳤습니다. 따로 적은 설명은 없으니 바뀐 곳을 확인해 주세요.";
       }
       // 고친 것이 확인을 통과하지 못했는데 그대로 두고 있으면, 기다리지 않고 바로 알려 준다
-      if (mine.model !== "claude" && last?.at === edited && last.changes.length && !last.clean && mine.told < 5 && (Date.now() - edited) / wait > pace.tested) {
+      if (mine.model !== "chatgpt" && last?.at === edited && last.changes.length && !last.clean && mine.told < 5 && (Date.now() - edited) / wait > pace.tested) {
         await req("POST", `/api/session/${mine.sid}/interrupt`).catch(() => {}); mine.told++; mine.cut = true; return "";
       }
       if (mine.stop || Date.now() > until) { await req("POST", `/api/session/${mine.sid}/interrupt`).catch(() => {}); if (mine.stop) throw new Error("멈췄습니다"); mine.late = true; return `${limit}분이 지나 여기서 멈췄습니다. 설명은 받지 못했으니 바뀐 곳을 꼭 확인해 주세요.`; }

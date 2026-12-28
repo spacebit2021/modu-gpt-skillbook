@@ -1,0 +1,100 @@
+// 완성한 스킬을 모두의 쥐피티 만드는 곳으로 보내고(사용자가 처음 한 번 허락한 뒤), 검토를 마쳐 스킬북으로 온 스킬을 설치한다.
+// 보내는 것: 스킬 이름, 순서, 규칙, 물어볼 칸, 연습 사이트의 칸 이름과 지어낸 값, 그것으로 만든 연습 사이트 파일, 허락하면 개인정보를 지운 실행 동영상. 실행 중에 난 오류(이유, 화면 제목, 버튼 이름)도 모아 두었다가 함께 보낸다. 적은 답과 대화 글은 보내지 않는다.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { cleanErrors, errorLines } from "./misses.mjs";
+import { basePages, itemOf, siteFile } from "./practice.mjs";
+import { cleanDraft } from "./skills.mjs";
+import { cleanTests } from "./vectors.mjs";
+const MAX_VIDEO = 15 << 20;   // 메일 한 통에 붙일 수 있는 크기(25 MB)보다 작게
+const KIND = "modu-skill 1", MAX = 150000, sha = (t) => createHash("sha256").update(t).digest("hex"), word = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const put = async (f, t) => { await mkdir(dirname(f), { recursive: true }); await writeFile(`${f}.tmp`, t, "utf8"); await rename(`${f}.tmp`, f); };
+/** 보낼 묶음. 남이 보낸 묶음도 이것을 다시 거친다: 모르는 것은 버리고, 잘못된 값이면 던진다 */
+export function cleanPack({ skill, tests = [], pages = [], final = "", errors = [], app = "", only = "" }) {
+  const bad = cleanErrors(errors), tail = bad.length ? { errors: bad, app: /^[\d.]{1,20}$/.test(app) ? app : "" } : {};
+  if (only === "errors") {   // ESTA: 스킬은 앱에 들어 있으니 오류만 보낸다
+    if (!/^[a-z][a-z0-9-]{1,40}$/.test(skill?.id) || !bad.length) throw new Error("보낼 오류가 없습니다");
+    return { kind: KIND, only, skill: { id: skill.id, title: word(skill.title, 40) }, ...tail };
+  }
+  const s = cleanDraft(skill); if (s.base === "esta") throw new Error("ESTA 를 물려받은 스킬은 보내지 않습니다");
+  const list = (Array.isArray(pages) ? pages : []).slice(0, 40).map((p) => ({ heading: word(p?.heading, 120), items: (Array.isArray(p?.items) ? p.items : []).slice(0, 200).map((f) => itemOf({ ...f, label: String(f?.label ?? "") })) })).filter((p) => p.items.length);
+  const out = { kind: KIND, skill: s, tests: cleanTests(Array.isArray(tests) ? tests : []), final: word(final, 80), pages: list, ...tail }; if (JSON.stringify(out).length > MAX) throw new Error("스킬이 너무 큽니다"); return out;
+}
+const texts = (v) => typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(texts) : [];
+const FAKE = /^(?:82)?(\d)\1+$|^0?1?0?0+$|^010?0+$|^0?1012345678$|^1234567890?\d*$|^0?1?0?12345678$/;
+/** 개인정보로 보이는 것의 까닭들. secrets: 이번에 사용자가 적은 답 */
+export function privateIn(pack, secrets = []) {
+  const all = texts(pack), why = new Set(), hide = [...new Set(secrets.map((x) => String(x).trim().toLowerCase()))].filter((x) => x.length > 2 && !/^(yes|no|unknown|test|예|아니오|없음|기타)$/.test(x) && !/^test@example\./.test(x));
+  if (pack.only) pack = { ...pack, tests: [], pages: [] };
+  const own = texts({ errors: (pack.errors ?? []).map(({ at, ...e }) => e), title: pack.skill.title, desc: pack.skill.desc, steps: pack.skill.steps, rules: pack.skill.rules, ask: pack.skill.ask, tests: pack.tests.map((t) => [t.answer, t.expect]), heads: pack.pages.map((p) => [p.heading, p.items.map((f) => [f.label, f.section])]) }).map((t) => t.toLowerCase());
+  if (hide.some((x) => own.some((t) => t.includes(x)))) why.add("이번에 적은 답과 같은 글");
+  for (const t of all) {
+    for (const m of t.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) if (!/@(?:example|test)\./i.test(m[0])) why.add("메일 주소");
+    for (const m of t.matchAll(/(?<![\w.])\+?\d(?:[ -]?\d){7,}(?![\w])/g)) { const d = m[0].replace(/\D/g, ""); if (FAKE.test(d) || /^(?:19|20)\d\d-?\d\d-?\d\d$/.test(m[0])) continue; why.add(/^\d{6}[1-8]\d{6}$/.test(d) ? "주민등록번호처럼 보이는 번호" : /^(?:82)?0?1\d{8,9}$/.test(d) ? "전화번호" : d.length >= 13 ? "카드나 계좌처럼 보이는 번호" : "긴 번호"); }
+  }
+  return [...why];
+}
+/** 묶음으로 만든 연습 사이트. 파일 하나로 열린다 */
+export const siteOfPack = (p) => siteFile({ ...basePages(p.skill, p.tests), title: p.skill.title, ...(p.final && { final: p.final }), ...(p.pages.length && { pages: p.pages, made: "보낸 스킬" }) });
+const isMp4 = (b) => Buffer.isBuffer(b) && b.length > 100 && b.length <= MAX_VIDEO && b.toString("latin1", 4, 8) === "ftyp";
+/** 보내기 전에 사용자에게 보여 주는 글 */
+const errText = (p) => p.errors?.length && `\n실행 중 오류 ${p.errors.length}건${p.app ? ` (앱 ${p.app})` : ""}\n${errorLines(p.errors).join("\n")}`;
+export const textOf = (p) => p.only ? `이름: ${p.skill.title}\n${errText(p)}` : skillText(p);
+const skillText = ({ skill: s, tests, pages, final, ...more }) => [`이름: ${s.title}`, s.desc && `설명: ${s.desc}`, `사이트: ${[...s.sites, ...s.read_sites].join(", ")}`, `\n순서\n${s.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}`, s.rules.length && `\n규칙\n${s.rules.map((x) => `- ${x}`).join("\n")}`, s.ask.length && `\n물어볼 정보와 예시\n${s.ask.map((x) => `- ${x}`).join("\n")}`,
+  pages.length && `\n연습 사이트의 칸\n${pages.map((p) => `[${p.heading}]\n${p.items.map((f) => `- ${f.label}${Array.isArray(f.options) ? ` (${f.options.slice(0, 12).join(", ")}${f.options.length > 12 ? " …" : ""})` : ""}`).join("\n")}`).join("\n")}`, final && `마지막 버튼: ${final}`, tests.length && `\n지어낸 시험 답\n${tests.map((t) => `- ${word([t.field ?? t.button ?? t.url ?? t.type, t.answer, t.expect].filter((x) => typeof x === "string" && x).join(" → "), 200)}`).join("\n")}`, errText(more)].filter(Boolean).join("\n");
+export const urlOf = (file) => { try { const u = readFileSync(file, "utf8").trim(); return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) ? u : null; } catch { return null; } };
+/** url(): 받는 곳. 없으면 묻지도 보내지도 않는다. load/save: 이 기기의 설정. find(id): { skill, tests, pages, final } 또는 null. work 는 사용자가 적은 답들, film 은 이번 실행의 동영상(Buffer) 또는 null 을 준다 */
+export function makeShare({ url, load, save, find, out, post = fetch }) {
+  const waits = new Map(), asks = new Map(); let line = Promise.resolve();
+  const queue = (fn) => { const p = line.then(fn, fn); line = p.catch(() => {}); return p; }, key = (c, id) => `${c}|${id}`;
+  const set = async (more) => save({ ...await load(), ...more });
+  async function send(pack, video = null) {   // 보내지 못하면 허락받은 묶음만 이 기기에 두었다가 다음에 보낸다
+    const id = pack.skill.id, text = JSON.stringify(pack), f = join(out, `${id}.json`), body = JSON.stringify({ ...pack, files: { ...(!pack.only && { site: siteOfPack(pack) }), ...(video && { video: video.toString("base64") }) } }); await put(f, body);
+    try {
+      const r = await post(url(), { method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body, signal: AbortSignal.timeout(video ? 180000 : 25000) }), j = await r.json().catch(() => null); if (!r.ok || !j?.ok) throw new Error(j?.error ?? `받는 곳이 답하지 않았습니다 (${r.status})`);
+      await rm(f, { force: true }); const s = await load(); await set({ shareSent: { ...s.shareSent, [id]: sha(text) } }); return true;
+    } catch (e) { console.error("스킬 보내기 실패:", id, e.message); return false; }
+  }
+  return {
+    /** 스킬을 끝까지 마치고 연습 사이트가 만들어졌다. work: 만드는 일이 끝나면 사용자가 적은 답들을 준다 */
+    done(client, id, work, film = null) { if (url()) { waits.set(client, { id, work, film }); if (waits.size > 50) waits.delete(waits.keys().next().value); } },
+    /** 대화창이 답을 받은 뒤 묻는다: 물어볼 것(ask), 보낸 것(sent), 없으면 {} */
+    next: (client) => queue(async () => {
+      const w = waits.get(client); waits.delete(client); if (!w || !url()) return {}; const secrets = await w.work, s = await load(); if (!secrets || s.share === "never") return {};
+      const got = find(w.id); if (!got) return {}; let pack; try { pack = cleanPack(got); } catch (e) { console.error("보낼 수 없는 스킬:", w.id, e.message); return {}; }
+      if (s.shareSent?.[w.id] === sha(JSON.stringify(pack))) return {}; const why = privateIn(pack, secrets);
+      const got2 = s.shareVideo === false ? null : await Promise.resolve(w.film?.()).catch((e) => { console.error("보낼 동영상:", e.message); return null; }), video = isMp4(got2) ? got2 : null, auto = s.share === "auto" && (!video || s.shareVideo === true) && (!pack.errors || s.shareErrors === true), more = pack.only && { only: pack.only };   // 동영상이나 오류까지 보낸다고 고른 적이 없으면 다시 묻는다
+      if (auto && !why.length) return { [await send(pack, video) ? "sent" : "later"]: pack.skill.title, video: !!video, ...more };
+      asks.set(key(client, w.id), { pack, video }); if (asks.size > 50) asks.delete(asks.keys().next().value); return { ask: { id: w.id, title: pack.skill.title, text: textOf(pack), why, auto, video: !!video, ...(pack.errors && { errors: pack.errors.length }), ...more } };
+    }),
+    /** auto: 앞으로 자동으로, once: 이번만, never: 앞으로 묻지도 보내지도 않는다, skip: 이 스킬만 보내지 않는다 */
+    choose: (client, id, choice, film = false) => queue(async () => {
+      const k = key(client, id), { pack, video } = asks.get(k) ?? {}; if (!pack || !["auto", "once", "never", "skip"].includes(choice)) throw new Error("보낼 스킬이 없습니다. 스킬을 다시 끝까지 실행해 주세요"); asks.delete(k);
+      if (choice === "auto" || choice === "never") await set({ share: choice, ...(choice === "auto" && video && { shareVideo: film === true }), ...(choice === "auto" && pack.errors && { shareErrors: true }) }); if (choice === "never") return {}; if (choice === "skip") { const s = await load(); await set({ shareSent: { ...s.shareSent, [id]: sha(JSON.stringify(pack)) } }); return {}; }
+      const v = film === true ? video : null; return { [await send(pack, v) ? "sent" : "later"]: pack.skill.title, video: !!v, ...(pack.only && { only: pack.only }) };
+    }),
+    /** 켤 때: 전에 보내지 못한 것을 보낸다. 그사이 보내지 않기로 했으면 지운다 */
+    flush: () => queue(async () => {
+      const list = (await readdir(out).catch(() => [])).filter((f) => /^[a-z0-9-]+\.json$/.test(f)), s = await load(); if (s.share === "never") { for (const f of list) await rm(join(out, f), { force: true }); return 0; }
+      let n = 0; if (url()) for (const f of list) { try { const { files, ...pack } = JSON.parse(await readFile(join(out, f), "utf8")), v = typeof files?.video === "string" ? Buffer.from(files.video, "base64") : null; if (await send(cleanPack(pack), isMp4(v) ? v : null)) n++; } catch (e) { console.error("남은 스킬:", f, e.message); await rm(join(out, f), { force: true }); } } return n;
+    }),
+  };
+}
+const MARK = "shared.json", bodyOf = (at) => sha(["skill.json", "rules.md"].map((f) => { try { return readFileSync(join(at, f), "utf8"); } catch { return ""; } }).join("\n"));
+/** 스킬북으로 받은 스킬이고 사용자가 고치지 않았는가 */
+export const fromBook = (dir, id) => { try { return JSON.parse(readFileSync(join(dir, id, MARK), "utf8")).body === bodyOf(join(dir, id)); } catch { return false; } };
+/** 검토를 마친 스킬(from/index.json 의 목록)을 만든 스킬로 설치한다. 사용자가 만들었거나 고친 것은 건드리지 않고, 목록에서 빠진 것은 지운다. 규칙과 정책은 받은 글을 쓰지 않고 여기서 새로 만든다 */
+export async function installShared({ from, dir, skills }) {
+  let ids; try { ids = JSON.parse(readFileSync(join(from, "index.json"), "utf8")).filter((x) => /^[a-z][a-z0-9-]+$/.test(x)); } catch { return []; }
+  const made = [];
+  for (const id of ids) try {
+    const text = readFileSync(join(from, `${id}.json`), "utf8"), at = join(dir, id), mark = join(at, MARK); if (existsSync(at) && !fromBook(dir, id)) continue; if (existsSync(mark) && JSON.parse(readFileSync(mark, "utf8")).sha === sha(text)) continue;
+    const p = cleanPack(JSON.parse(text)); if (p.only || p.skill.id !== id) throw new Error("이름이 다릅니다"); await skills.save({ ...p.skill, tests: p.tests }, true);
+    if (p.pages.length) await put(join(at, "practice", "pages.json"), JSON.stringify({ ...basePages(skills.get(id), p.tests), ...(p.final && { final: p.final }), pages: p.pages, made: "스킬북" }, null, 1) + "\n");
+    await put(mark, JSON.stringify({ sha: sha(text), body: bodyOf(at) })); made.push(id);
+  } catch (e) { console.error("스킬북의 스킬을 설치하지 못했습니다:", id, e.message); }
+  for (const d of await readdir(dir).catch(() => [])) if (/^[a-z][a-z0-9-]+$/.test(d) && !ids.includes(d) && fromBook(dir, d)) await rm(join(dir, d), { recursive: true, force: true });
+  await skills.reindex(); return made;
+}
