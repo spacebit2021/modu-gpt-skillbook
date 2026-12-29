@@ -280,7 +280,7 @@ function keep() {
 </aside>
 <main id="main">
   <section id="termSec" hidden>
-    <h2>모쥐 터미널 (워커에서 실행, 입력한 줄은 모쥐 셸로 들어감)</h2>
+    <h2>모쥐</h2>
     <pre id="term" tabindex="0" title="클릭한 뒤 바로 입력하면 모쥐로 전달됩니다"></pre>
     <div id="termKeys" role="group" aria-label="키보드에 없는 키"><button type="button" class="gray" data-key="0d">Enter</button><button type="button" class="gray" data-key="03">Ctrl+C</button><button type="button" class="gray" data-key="09">Tab</button><button type="button" class="gray" data-key="1b5b41">↑</button><button type="button" class="gray" data-key="1b5b42">↓</button><button type="button" class="gray" data-key="1b">Esc</button></div>
     <div class="row">
@@ -289,7 +289,7 @@ function keep() {
     </div>
   </section>
   <section>
-    <h2 id="chatTitle">대화창 <span class="onlyGpt">(모두의 쥐피티 + ChatGPT) <span class="model">· 사용 중: 모두의 AI, ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span></span><span class="model fullOnly"><span id="tok" role="status"></span><span id="total"></span></span></h2>
+    <h2 id="chatTitle">대화창 <span class="onlyGpt">(모두의 쥐피티 + ChatGPT) <span class="model">· 사용 중: 모두의 AI, ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span></span><span class="model fullOnly"><span id="tok" role="status"></span><span id="total"></span></span></h2>
     <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button> <button id="gptGo" class="gray" type="button" aria-pressed="false" title="모두의 AI 와 내 ChatGPT 계정의 답을 함께 보여 줍니다. 다시 누르면 ChatGPT 를 끕니다" hidden>ChatGPT 연결</button> <button id="gptOut" class="onlyGpt" type="button" title="이 기기에서 ChatGPT 계정을 로그아웃합니다" hidden>로그아웃</button> <span id="duoPick" class="onlyGpt" role="radiogroup" aria-label="두 답을 보는 방법"><label title="답을 위아래로 두고 과정과 출처까지 봅니다"><input type="radio" name="duoView" value="detail" checked>상세보기</label><label title="모두의 AI 와 ChatGPT 의 답만 나란히 놓고 봅니다"><input type="radio" name="duoView" value="together">같이보기</label></span></div>
     <div id="chat"><div id="passRow" hidden><b id="passTitle"></b><p id="passHelp"></p><button id="passBtn" type="button">여권 올리기</button> <button id="passFake" type="button" class="gray" hidden>연습용 사진 쓰기</button><input id="passFile" type="file" accept="image/jpeg,image/png" hidden><p id="passMsg" class="muted" role="status"></p></div></div>
     <div class="row">
@@ -325,7 +325,7 @@ function keep() {
     </div>
   </section>
 </main>
-<dialog id="dlDlg" class="calm" style="width:min(460px,92vw)"><div class="dlLogo"><svg viewBox="17 21 74 72" width="104" height="101" aria-hidden="true"><path fill="#99ffdd" d="M19,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#99ffdd" d="M59,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#ff9db0" d="M25.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#ff9db0" d="M65.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#99ffdd" d="M36,43h36a11,11 0 0 1 11,11v11a11,11 0 0 1 -11,11h-19c-2,10 -11,16 -25,14c7,-1 11,-6 11,-14h-3a11,11 0 0 1 -11,-11v-11a11,11 0 0 1 11,-11z"/><path fill="#223344" d="M39.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#223344" d="M61.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#ffffff" d="M50.4,66h3.2v5.4h-3.2zM54.4,66h3.2v5.4h-3.2z"/><path fill="#ff9db0" d="M49.4,63.5a4.6,3.5 0 1 0 9.2,0a4.6,3.5 0 1 0 -9.2,0z"/><path fill="none" stroke="#223344" stroke-width="1.7" stroke-linecap="round" d="M44,64l-13,-2M44,67.5l-12,3M64,64l13,-2M64,67.5l12,3"/></svg><b>모두의 쥐피티</b><progress id="dlCalm" max="100" value="0" aria-label="준비하는 중"></progress></div><h3>스킬 받는 중</h3><ol id="dlSteps" style="line-height:1.8"></ol><p id="dlSlow" class="muted" style="margin:6px 0">모쥐 를 연결하는 데 1분 이상 걸릴 수 있습니다. 잠시 기다려 주세요.</p><p id="dlNet" style="margin:6px 0"></p><p id="dlChrome" style="margin:6px 0"></p><p id="dlGpt" style="margin:6px 0"></p><progress id="dlBar" max="100" value="0" style="width:100%"></progress><p id="dlText" role="status"></p><p id="dlTotal" style="margin:6px 0;font-weight:bold"></p><button id="dlClose" class="gray" hidden>닫기</button></dialog>
+<dialog id="dlDlg" class="calm" style="width:min(460px,92vw)"><div class="dlLogo"><svg viewBox="17 21 74 72" width="104" height="101" aria-hidden="true"><path fill="#99ffdd" d="M19,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#99ffdd" d="M59,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#ff9db0" d="M25.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#ff9db0" d="M65.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#99ffdd" d="M36,43h36a11,11 0 0 1 11,11v11a11,11 0 0 1 -11,11h-19c-2,10 -11,16 -25,14c7,-1 11,-6 11,-14h-3a11,11 0 0 1 -11,-11v-11a11,11 0 0 1 11,-11z"/><path fill="#223344" d="M39.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#223344" d="M61.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#ffffff" d="M50.4,66h3.2v5.4h-3.2zM54.4,66h3.2v5.4h-3.2z"/><path fill="#ff9db0" d="M49.4,63.5a4.6,3.5 0 1 0 9.2,0a4.6,3.5 0 1 0 -9.2,0z"/><path fill="none" stroke="#223344" stroke-width="1.7" stroke-linecap="round" d="M44,64l-13,-2M44,67.5l-12,3M64,64l13,-2M64,67.5l12,3"/></svg><b>모두의 쥐피티</b><progress id="dlCalm" max="100" value="0" aria-label="준비하는 중"></progress></div><h3>스킬 받는 중</h3><ol id="dlSteps" hidden style="line-height:1.8"></ol><p id="dlSlow" class="muted" style="margin:6px 0">모쥐 를 연결하는 데 1분 이상 걸릴 수 있습니다. 잠시 기다려 주세요.</p><p id="dlNet" hidden style="margin:6px 0"></p><p id="dlChrome" style="margin:6px 0"></p><p id="dlGpt" style="margin:6px 0"></p><progress id="dlBar" max="100" value="0" style="width:100%"></progress><p id="dlText" role="status"></p><p id="dlTotal" style="margin:6px 0;font-weight:bold"></p><button id="dlClose" class="gray" hidden>닫기</button></dialog>
 <script type="module">
 import { vmResult, resultView } from "./sheet/vm-result.mjs";
 import { makeMic } from "./mic.mjs";
@@ -439,7 +439,7 @@ async function loadSnapshot() {   // 브리지 → 이 화면 폴더 → 저장�
   dlStage(0);
   for (const u of [SNAP_URL, `../snapshots/${SNAP_NAME}.snap`]) {
     try {
-      const b = await getWithProgress(u, "브리지에서 받는 중");
+      const b = await getWithProgress(u, "받는 중");
       if (b) { dlStage(2); dlProgress("입력 준비 중… (모쥐 를 복원하는 중)", null); $("dlClose").hidden = false; return b; }
     } catch (e) { setStatus(`스냅샷을 읽지 못해 다음 곳을 확인합니다: ${e.message}`, 6000); }
   }
@@ -632,7 +632,13 @@ function styleCss(st) {
   return css;
 }
 // 화면에 찍는 진입점: 워커가 보낸 출력을 에뮬레이터에 넣는다
-const term = (text) => tFeed(text);
+/** 엔진이 스스로 찍는 줄([host], [emu])은 모쥐 의 말이 아니라 기술 정보다. 창에서는 가리고 개발자 기록에만 남긴다. 한 줄이 여러 번에 나뉘어 온다 */
+let engineLine = false, lineStart = true;
+function hideEngine(text) {
+  let out = ""; for (const part of text.split(/(?<=\n)/)) { if (lineStart && /^\[(host|emu)\] /.test(part)) engineLine = true; if (engineLine) console.log(part.trimEnd()); else out += part; lineStart = part.endsWith("\n"); if (lineStart) engineLine = false; }
+  return out;
+}
+const term = (text) => { const t = hideEngine(text); if (t) tFeed(t); };
 termReset();
 // hold(ms): 이 시간 동안은 워커의 상태 갱신이 메시지를 덮어쓰지 않는다
 let statusHoldUntil = 0;
@@ -644,6 +650,7 @@ const setStatus = (s, hold = 0) => {
   idle = s.startsWith("입력 대기") || (LITE && /모쥐|스냅샷|스킬|부팅|디스크/.test(s)); if (LITE && idle) s = todayTokens === null ? "" : `오늘 쓴 토큰 ${todayTokens.toLocaleString("ko-KR")}`;
   if (hold) statusHoldUntil = Date.now() + hold;
   else if (Date.now() < statusHoldUntil) return;
+  if (/^(스냅샷을 읽지 못해 다음|스냅샷에서 복원됨|스냅샷 복원 중|부팅 중|워커 시작|종료 코드)/.test(s)) { console.log(s); s = ""; }   // 진행만 알리는 기술 정보는 가린다. 실패와 저장 결과는 그대로 보인다
   $("status").textContent = s;
 };
 
@@ -1080,14 +1087,14 @@ async function browserState() {
   }
   const el = $("browserState"), j = await fetch(`${BRIDGE}/browser/status`).then((r) => r.json()).catch(() => null);
   $("dlChrome").textContent = j?.extension ? "☑ 브라우저 연결됨" : "☒ 브라우저가 연결되지 않음 (SKILL 과 웹 검색에 필요)";
-  el.textContent = !j ? "브라우저: 브리지 꺼짐" : !j.relay ? "브라우저 릴레이 꺼짐" : j.extension ? `브라우저 확장 연결됨 (${j.browser ?? "Chrome"})` : "브라우저 릴레이 켜짐 · 확장이 연결되지 않음";
+  el.textContent = j?.extension ? `브라우저 확장 연결됨 (${j.browser ?? "Chrome"})` : "";   // 연결되지 않았으면 글은 가리고, 옆의 확장 설치 페이지만 강조한다
     // 확장이 연결되면 "준비"(#status)와 같은 색으로 보인다
     el.classList.toggle("muted", !j?.extension);
     el.style.color = j?.extension ? "#9fd" : "";
     // 확장이 없으면 설치 페이지 링크를 같은 색으로 강조한다
     const inst = $("browserInstall"); if (inst) { inst.classList.toggle("muted", !!j?.extension); inst.style.color = j?.extension ? "" : "#9fd"; }
     for (const e of [el, inst]) e?.classList.toggle("fullOnly", !!j?.extension);   // 127.0.0.1 화면에서는 연결됐으면 알리지 않는다. 끊겼을 때만 보인다
-    el.title = j?.extension ? "확장 연결 상태는 browse CLI 에서 읽습니다" : "";
+   
 }
 setTimeout(browserState); setInterval(browserState, 30000);
 // 실제로 답하는 모델: 내 키가 있으면 EXAONE, 없으면 브리지 설정(.env 의 LOCAL_MODEL)
