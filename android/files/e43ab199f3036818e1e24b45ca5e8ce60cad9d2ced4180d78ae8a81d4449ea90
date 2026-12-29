@@ -282,8 +282,8 @@ function keep() {
     </div>
   </section>
   <section>
-    <h2 id="chatTitle">대화창 <span class="onlyGpt">(ChatGPT) <span class="model">· 사용 중: ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span></span><span class="model fullOnly"><span id="tok" role="status"></span><span id="total"></span></span></h2>
-    <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button> <button id="gptGo" class="gray" type="button" aria-pressed="false" title="내 ChatGPT 계정으로 답합니다. 다시 누르면 모두의 쥐피티로 돌아갑니다" hidden>ChatGPT 연결</button></div>
+    <h2 id="chatTitle">대화창 <span class="onlyGpt">(모두의 쥐피티 + ChatGPT) <span class="model">· 사용 중: 모두의 AI, ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span></span><span class="model fullOnly"><span id="tok" role="status"></span><span id="total"></span></span></h2>
+    <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button> <button id="gptGo" class="gray" type="button" aria-pressed="false" title="모두의 AI 와 내 ChatGPT 계정의 답을 함께 보여 줍니다. 다시 누르면 ChatGPT 를 끕니다" hidden>ChatGPT 연결</button></div>
     <div id="chat"><div id="passRow" hidden><b id="passTitle"></b><p id="passHelp"></p><button id="passBtn" type="button">여권 올리기</button> <button id="passFake" type="button" class="gray" hidden>연습용 사진 쓰기</button><input id="passFile" type="file" accept="image/jpeg,image/png" hidden><p id="passMsg" class="muted" role="status"></p></div></div>
     <div class="row">
       <textarea id="msg" placeholder="질문 입력 (Ctrl+Enter 로 보냄)"></textarea>
@@ -1868,13 +1868,18 @@ async function ask(choice, auto, passport, extra) {
   const byGpt = mode === "gpt" && !choice && !auto && passport === undefined, pending = addMsg(byGpt ? "ChatGPT 응답" : "모두의 AI에서 응답", ""), wait = document.createElement("span");   // 기다리는 동안에만 안내를 5초마다 바꿔 보인다
   wait.className = "slow"; const slow = () => { wait.textContent = ` (${byGpt ? SLOW[1] : SLOW[Math.floor((Date.now() - asked) / 5000) % SLOW.length]})`; }; slow(); pending.firstChild.append(wait);
   const answer = pending.lastChild, view = thinkView(pending, !!choice || /^.{1,60}(실행|시작|진행)/.test(v));   // ESTA 는 진행 과정을 펼쳐 둔다
-  const timer = setInterval(() => { slow(); view.label(); pullSteps(view); }, 700);
+  let duo = false, live = view;   // duo: 답이 둘이다. live: 브리지가 보내는 진행 과정을 받을 답. ChatGPT 와 함께 물으면 모두의 AI 의 답이 받는다
+  const timer = setInterval(() => { slow(); view.label(); if (live) { live.label(); pullSteps(live); } }, 700);
   try {
     // 새 일은 고른 실행 위치에서 한다. VM 이 준비되지 않으면 몰래 이 PC 로 넘기지 않고 까닭을 알린다. 하던 일의 다음 걸음은 시작한 곳에서 이어진다
     // 다른 기기의 SKILL 은 그 기기의 Chrome 에서 돌아야 해서 VM 을 기다리지 않는다
     if (byGpt) {   // 전화와 문자는 앱이 한다. 그 말이 아니면(pass) ChatGPT 에게 묻는다
       const j = await orStop(callBridge("/chat", { message: v, mode: "gpt", client: CLIENT, search: webOn }, sig).then((r) => r.ok ? r.json() : { pass: true }).catch(() => ({ pass: true })));
-      if (j.pass) { await askGpt(v, answer, view, tell, orStop, sig, j); return; }
+      if (j.pass) {
+        await pullSteps(view); live = null; duo = true;   // 여기까지는 ChatGPT 에 줄 글을 찾은 과정이다
+        const both = extra?.again ? null : askOurs(v, pending, orStop, sig, (x) => { live = x; });   // 로그인한 뒤 다시 묻는 것이면 모두의 AI 는 이미 답했다
+        const [g] = await Promise.allSettled([askGpt(v, answer, view, tell, orStop, sig, j), both]); if (g.status === "rejected") throw g.reason; return;
+      }
       pending.firstChild.firstChild.textContent = "안내"; showText(answer, j.text ?? ""); if (j.call?.length || j.call_allow) showCalls(answer, j.call, j.call_allow, v); if (j.sms) showSms(answer, j.sms); return;
     }
     const fresh = !choice && (!auto || extra?.start), skillAsk = !LOCAL && (mode === "skill" || !!extra?.start);
@@ -1949,13 +1954,13 @@ async function ask(choice, auto, passport, extra) {
   } finally {
     clearInterval(timer); wait.remove();
     foldable(answer);
-    await pullSteps(view);
+    if (live) await pullSteps(live);
     toSheet(got, v, asked, view);
     view.finish();
     showTotal();
     $("ask").disabled = false; if (stopper === mineStop) stopper = null; $("ask").hidden = false; $("askStop").hidden = true; showModel();
     $("chat").append($("passRow"));
-    $("chat").scrollTop = $("chat").scrollHeight;
+    if (!duo) $("chat").scrollTop = $("chat").scrollHeight;   // 답이 둘이면 위의 답부터 읽게 둔다
     if (seen) watchFrom(seen);
     if (!goOn && !(needHelp && !extra?.help) && !sig.aborted) tellDone(seen);
     if (goOn) ask(undefined, LATER); else if (needHelp && !extra?.help) ask(undefined, "이 화면을 보고 도와줘", undefined, { help: true });
@@ -1965,8 +1970,21 @@ $("ask").onclick = () => ask();
 // ChatGPT: 모쥐 안의 Codex 에게 시켜 두고 끝날 때까지 물어본다
 const gptCall = (op, body = {}) => postJson(`/chatgpt/${op}`, { client: CLIENT, ...body });
 let gptThread = null;
-async function gptState() { const s = await gptCall("state").catch(() => null); $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "내 ChatGPT 계정으로 답합니다" : "질문하면 로그인을 안내합니다"; $("gptOut").hidden = !s?.login; }
+async function gptState() { const s = await gptCall("state").catch(() => null); $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "모두의 AI 와 내 ChatGPT 계정이 함께 답합니다" : "질문하면 로그인을 안내합니다"; $("gptOut").hidden = !s?.login; }
 $("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; $("gptOut").disabled = false; gptState(); gptBook(); };
+/** ChatGPT 를 켜 두었을 때 같은 질문에 모두의 AI 도 답한다. 답은 ChatGPT 의 답 위에 따로 보인다. 여기서 난 오류는 ChatGPT 의 답을 막지 않는다 */
+async function askOurs(v, below, orStop, sig, setLive) {
+  const box = addMsg("모두의 AI에서 응답", ""), out = box.lastChild, view = thinkView(box), body = { message: v, mode: "general", place, client: CLIENT, exaoneKey: myKey(), search: webOn, canSearch: true, quick: true, ours: true };   // quick: 대화만 한다. 스킬이 필요한 말이면 시작하지 않고 need_vm 이 온다
+  below.before(box); setLive(view);
+  try {
+    let r = { ok: true }, j;
+    try { r = await orStop(callBridge("/chat", body, sig)); j = await orStop(r.json()); } catch (e) { if (sig.aborted) throw e; r = { ok: true }; j = await orStop(heldAnswer(sig)); if (!j) throw e; }   // 연결만 끊겼으면 이어서 기다린다
+    if (r.ok && j.need_vm) { out.textContent = "스킬을 쓰는 말입니다. ChatGPT 를 끄고 다시 보내면 모두의 AI 가 실행합니다."; return; }
+    showText(out, j.text ?? j.error ?? "(빈 응답)"); if (r.ok && j.sources?.length) showSources(out, j.sources);
+    if (!$("gptBox")) $("chat").scrollTop += box.getBoundingClientRect().top - $("chat").getBoundingClientRect().top;
+  } catch (e) { out.textContent = sig.aborted ? "멈췄습니다." : `오류: ${e.message}`; }
+  finally { setLive(null); foldable(out); if (!sig.aborted) await pullSteps(view); view.finish(); }
+}
 /** 이번 답이 쓴 토큰. 모쥐 안의 기록을 읽느라 몇 초 걸려, 답을 먼저 보여 주고 뒤에서 센다 */
 async function gptTokens(view) {
   const j = await gptCall("used").catch(() => null); if (!j) return;
@@ -1993,7 +2011,7 @@ async function askGpt(v, answer, view, tell, orStop, sig, web = {}) {
     if (!j.text && quiet > 45000) tell(`ChatGPT 의 답을 기다리는 중… ${Math.floor(quiet / 1000)}초\n휴대폰이 느리면 몇 분 걸릴 수 있습니다. 인터넷이 끊겼으면 멈추고 다시 물어봐 주세요.`);
   }
   if (gptThread && /no rollout found|thread\/resume failed/i.test(j.error ?? "")) { gptThread = null; tell("모쥐 가 새로 켜져 앞 대화를 잊었습니다. 새 대화로 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, web); }
-  if (/model is not supported/i.test(j.error ?? "")) { const m = (await orStop(gptCall("model", { error: j.error }).catch(() => ({})))).model; if (m) { tell(`이 계정에서 쓸 수 있는 모델(${m})로 바꿔 다시 묻는 중…`); return askGpt(v, answer, view, tell, orStop, sig, web); } }
+  if (/model is not supported/i.test(j.error ?? "")) { const { model: m, why } = await orStop(gptCall("model", { error: j.error }).catch(() => ({}))); if (why) j.error = why; if (m) { tell(`이 계정에서 쓸 수 있는 모델(${m})로 바꿔 다시 묻는 중…`); return askGpt(v, answer, view, tell, orStop, sig, web); } }
   gptThread = j.thread ?? gptThread; gptTokens(view);
   showText(answer, j.error ? `${j.text ? `${j.text}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text || "(빈 응답)");
   if (web.refs?.length && j.text && !j.error) { const used = new Set([...j.text.matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)].flatMap((m) => m[1].split(",").map(Number))), all = web.refs.map((r, i) => ({ n: i + 1, ...r })), hit = all.filter((r) => used.has(r.n)); showSources(answer, hit.length ? hit : all.slice(0, 3)); }

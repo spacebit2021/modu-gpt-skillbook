@@ -6,13 +6,13 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { modelStore } from "./gpt-model.mjs";
 const MOST = 8, OPS = new Set(["model", "state", "login", "cancel", "logout", "ask", "stop"]), mark = (a) => createHash("sha256").update(a).digest("hex");
 /** call(vm, op, body): VM 의 /codex/op 을 부른다. file: 로그인 정보를 둘 파일. onDone(vm, { thread, again, client }): 답 하나가 끝났다 (스킬이 물었으면 client 없음) */
-export function chatgpt({ call, file, prepare = null, leftMs = 15000, onDone = () => {} }) {
+export function chatgpt({ call, file, prepare = null, get = fetch, leftMs = 15000, onDone = () => {} }) {
   const kept = () => readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
   const keep = async (a) => { await writeFile(`${file}.tmp`, a, { mode: 0o600 }); await rename(`${file}.tmp`, file); };
-  const models = modelStore(`${file}.model`); let set, swaps = 0;   // swaps: 답을 받지 못한 채 모델을 바꾼 횟수. set: 모쥐 의 Codex 설정에 적어 둔 모델
+  const models = modelStore(`${file}.model`, { get }); let set, swaps = 0;   // swaps: 답을 받지 못한 채 모델을 바꾼 횟수. set: 모쥐 의 Codex 설정에 적어 둔 모델
   /** 모쥐 가 새로 켜졌거나 모델이 바뀌었으면 Codex 의 설정을 적는다 */
   const ready = async (vm, s) => {
-    const m = await models.pick(await kept()); if (!prepare || (s.job && set === m)) return;
+    if (!prepare) return; const m = await models.pick(await kept()); if (s.job && set === m) return;
     set = await prepare(vm, m) === false ? undefined : m;
   };
   let last = Promise.resolve();   // 한 번에 하나씩. 로그아웃과 보관이 겹치면 지운 것이 되살아난다
@@ -40,7 +40,7 @@ export function chatgpt({ call, file, prepare = null, leftMs = 15000, onDone = (
   }
   const gpt = (vm, op, body = {}) => one(async () => {
     if (!OPS.has(op)) throw new Error("모르는 요청");
-    if (op === "model") { if (!prepare || ++swaps > MOST) return { model: null }; set = undefined; return { model: await models.next(await kept(), body.error) }; }   // 거절당한 모델을 바꾼다
+    if (op === "model") { if (!prepare) return { model: null }; if (++swaps > MOST) { swaps = 0; return { model: null, why: `모델을 ${MOST}번 바꿔 물었지만 모두 거절당했습니다. 마지막 오류: ${String(body.error).slice(0, 300)}` }; } set = undefined; return models.next(await kept(), body.error); }   // 거절당한 모델을 바꾼다
     if (op === "login") await models.forget();
     if (op === "logout") { await rm(file, { force: true }); await models.forget(); return call(vm, op); }
     if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; await ready(vm, s); const q = { text: String(body.text ?? ""), thread: body.thread }; const client = body.client === undefined ? undefined : String(body.client), r = await (client === undefined ? call(vm, "ask", q) : askChat(vm, client, q)); asked = { id: r.id, client, again: !!q.thread }; return r; }
@@ -63,7 +63,7 @@ export function chatgpt({ call, file, prepare = null, leftMs = 15000, onDone = (
           for (let lost = 0; ; await wait()) {
             signal?.throwIfAborted(); let j; try { j = (await gpt(vm, "state")).job; lost = 0; } catch (e) { if (++lost > 20) throw e; continue; }
             if (j?.id !== r.id) throw new Error("모쥐 가 새로 켜져 답을 받지 못했습니다");
-            if (j.done) { if (!j.error) { swaps = 0; return j.text; } if ((await gpt(vm, "model", { error: j.error })).model) break; throw new Error(j.error); }   // 모델만 바꿔 다시 묻는다
+            if (j.done) { if (!j.error) { swaps = 0; return j.text; } const n = await gpt(vm, "model", { error: j.error }); if (n.model) break; throw new Error(n.why ?? j.error); }   // 모델만 바꿔 다시 묻는다
           }
         } finally { stepping = false; signal?.removeEventListener("abort", stop); }
       }

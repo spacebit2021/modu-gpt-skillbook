@@ -1599,7 +1599,7 @@ createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/chat") {
       chatting++; res.once("close", () => { chatting--; });
       const send = (r, code, obj) => { if (code === 200) away.done(String(client ?? ""), obj); return sendNow(r, code, obj); };   // 이 요청의 답은 모두 여기를 지난다
-      const { message, client, exaoneKey, choice, passport, title, values, help: wantHelp, mode: chatMode, place, start, search: wantWeb, canSearch, web, quick, sharedKey, sms: smsBody } = await readJson(req);
+      const { message, client, exaoneKey, choice, passport, title, values, help: wantHelp, mode: chatMode, place, start, search: wantWeb, canSearch, web, quick, ours, sharedKey, sms: smsBody } = await readJson(req);
       req.asked = { client: String(client ?? ""), text: String(message ?? "") };   // 오류가 나면 어느 스킬이었는지 적는다
       res.once("close", () => { if (!holds.active(String(client ?? ""))) settle(String(client ?? ""), !res.writableFinished); });
       if (isLocal(req) && ["vm", "pc"].includes(place)) wants.set(String(client ?? ""), place);   // 이 PC 를 고르는 것은 이 PC 에서 연 화면만 된다
@@ -1730,7 +1730,7 @@ createServer(async (req, res) => {
       if (quota && !back && !guestClaim(quota.who, quota.max)) return refuse(`오늘 공용 키로 보낼 수 있는 질문 ${quota.max}개를 이미 썼습니다. 맨 위 '모두의 쥐피티' 버튼에 본인 키를 넣으면 계속 쓸 수 있습니다.`);
       // "esta 실행": ESTA 스킬로 따로 돌린다. 개인정보는 VM 에 저장하지 않고 기록도 남기지 않는다.
       tokens.set(String(client ?? ""), { done: 0, running: 0 });   // 코드로만 실행하면 앞 답의 숫자가 남지 않게 한다
-      const going = estaSessions.has(String(client ?? "")), pick = await modelFor(req, key), list = skills.all();
+      const going = estaSessions.has(String(client ?? "")), pick = ours === true ? { model: "exaone", fallback: false } : await modelFor(req, key), list = skills.all();   // ours: ChatGPT 와 함께 답하는 자리. 모두의 AI 칸에 ChatGPT 의 답이 또 나오지 않게 한다
       // "이름 연습": 만든 스킬이면 그 스킬의 연습 사이트에서 돌린다. 이름이 "...연습" 인 스킬을 "실행" 하라는 말은 그대로 실행이다
       const named = isLocal(req) && !isPractice(msg) && !skills.called(msg) && drillName(msg) ? skills.called(`${drillName(msg)} 실행`) : null;
       const mock = !!named && named.base !== "esta", drill = isLocal(req) && (isPractice(msg) || named?.base === "esta");

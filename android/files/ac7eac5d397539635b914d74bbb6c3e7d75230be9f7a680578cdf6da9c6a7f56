@@ -1,0 +1,40 @@
+// ChatGPT 의 모델 고르기. Codex 는 계정에 맞는 모델 목록을 5초 안에 받지 못하면 안에 든 첫 모델을 쓰는데, 그 모델을 쓸 수 없는 계정이면 매번 거절당한다.
+// 휴대폰은 느려서 자주 그렇게 된다. 그래서 같은 목록을 여기서(제한 시간 없이) 받아 정하고, 그래도 거절당하면 다음 것으로 바꿔 기억한다
+import { readFile, rm, writeFile } from "node:fs/promises";
+export const CAN = ["gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.5"];   // Codex 0.180.0 의 목록에서 무료 계정도 쓸 수 있다고 적힌 것. 서버의 목록을 받지 못했을 때만 쓴다. 휴대폰에서는 한 번 거절당하는 데도 오래 걸리므로 목록이 있으면 짐작하지 않는다
+const CODEX = "0.180.0", NAME = /^gpt-[\w.-]{1,40}$/, DAY = 86400000;   // CODEX: 모쥐 안의 Codex 판. 서버는 판에 맞는 모델만 준다
+/** 로그인 정보에 적힌 요금제. 서명은 보지 않는다: 어느 모델부터 물어볼지 정할 뿐이다 */
+export function planOf(auth) { try { return JSON.parse(Buffer.from(JSON.parse(auth).tokens.id_token.split(".")[1], "base64url").toString("utf8"))["https://api.openai.com/auth"].chatgpt_plan_type ?? null; } catch { return null; } }
+/** 이 계정에서 쓸 수 없는 모델이라는 오류면 그 모델 이름 */
+export const refusedModel = (error) => /The '([\w.-]{1,60})' model is not supported when using Codex with a ChatGPT account/i.exec(String(error ?? ""))?.[1] ?? null;
+/** 서버가 이 계정에 쓰라고 준 모델 이름들, 앞의 것이 기본. Codex 가 묻는 곳과 같고, 로그인 정보는 거기(chatgpt.com)로만 간다. 받지 못하면 null */
+export async function serverModels(auth, { get = fetch, ms = 15000 } = {}) {
+  try {
+    const t = JSON.parse(auth).tokens, r = await get(`https://chatgpt.com/backend-api/codex/models?client_version=${CODEX}`, { redirect: "error", signal: AbortSignal.timeout(ms), headers: { authorization: `Bearer ${t.access_token}`, ...(t.account_id && { "chatgpt-account-id": t.account_id }), "user-agent": "modu-gpt", accept: "application/json" } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const all = (await r.json()).models.filter((m) => NAME.test(m.slug)).sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999)), seen = all.filter((m) => m.visibility === "list");
+    return (seen.length ? seen : all).map((m) => m.slug);
+  } catch (e) { console.error("ChatGPT 모델 목록을 받지 못했습니다:", e.message); return null; }
+}
+export function modelStore(file, { get, now = Date.now } = {}) {
+  let missed = -Infinity;   // 목록을 받지 못한 때. 질문마다 다시 기다리지 않는다
+  const read = async (plan) => { try { const j = JSON.parse(await readFile(file, "utf8")); return j.v === 2 && j.plan === plan ? j : null; } catch { return null; } };   // 요금제가 바뀌었으면 다시 고른다
+  const write = (j) => writeFile(file, JSON.stringify({ v: 2, ...j }), { mode: 0o600 });
+  return {
+    /** 쓸 모델. null 이면 Codex 가 고른다 */
+    async pick(auth) {
+      const plan = planOf(auth), j = await read(plan); if (j?.model && now() - j.at < DAY) return j.model;
+      if (now() - missed < 600000) return j?.model ?? null;
+      const list = await serverModels(auth, { get }); if (!list) missed = now(); if (!list?.length) return j?.model ?? null;
+      const bad = j?.bad ?? [], model = list.find((m) => !bad.includes(m)) ?? list[0]; await write({ plan, model, bad, list, at: now() }); return model;
+    },
+    /** 거절당한 모델을 적어 두고 { model: 다음 모델 } 을 준다. 더 없으면 model 은 null 이고 why 에 까닭을 적는다 */
+    async next(auth, error) {
+      const no = refusedModel(error); if (!no) return { model: null }; const plan = planOf(auth), j = await read(plan), bad = [...new Set([...(j?.bad ?? []), no])], list = await serverModels(auth, { get }) ?? j?.list ?? null;
+      const model = (list?.length ? list : CAN).find((m) => !bad.includes(m)) ?? null; if (model) { await write({ plan, model, bad, list, at: now() }); return { model }; }
+      await rm(file, { force: true });
+      return { model: null, why: `이 계정(요금제 ${plan ?? "모름"})으로 쓸 수 있는 모델을 찾지 못했습니다. ${!list ? "서버에서 모델 목록도 받지 못했습니다." : list.length ? `서버가 알려 준 모델: ${list.join(", ")}.` : "서버가 이 계정에 준 모델이 없습니다."} 모두 거절당한 모델: ${bad.join(", ")}` };
+    },
+    forget: () => { missed = -Infinity; return rm(file, { force: true }); },
+  };
+}
