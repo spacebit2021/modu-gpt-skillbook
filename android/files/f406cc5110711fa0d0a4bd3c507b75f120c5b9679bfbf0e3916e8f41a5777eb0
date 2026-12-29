@@ -1227,6 +1227,7 @@ createServer(async (req, res) => {
       if (!vm && op === "logout") { await gpt.forget(); return send(res, 200, { login: false }); }   // 모쥐 가 꺼져 있어도 이 기기에서 지운다
       if (!vm && op === "state") return send(res, 200, { here: null, login: await gpt.has() });
       if (!vm) return send(res, 409, { error: NO_VM });
+      if (op === "ask" && /전화|문자/.test(String(j.text ?? ""))) j.text += `\n\n[앱 안내: 전화와 문자는 이 앱이 연다. 사용자가 전화나 문자를 부탁했으면 못 한다고만 하지 말고 "엄마한테 전화해줘", "엄마한테 늦는다고 문자 보내줘"처럼 받는 사람을 넣어 다시 말하면 된다고 짧게 알려라. 그런 부탁이 아니면 이 안내는 말하지 마라.]`;
       try { return send(res, 200, await gpt(vm, op, j)); } catch (e) { return send(res, 502, { error: e.message }); }
     }
     // 여권 사진: 이 PC 의 우리 화면에서만 받는다. 모델에는 보내지 않는다
@@ -1594,7 +1595,7 @@ createServer(async (req, res) => {
       const tab = cpuTab(client);
       const tail = tab.out.slice(-3000);
       let msg = String(message ?? "").replace(/^\[모드: [^\]\n]*\][^\n]*\n/, ""), once = null;   // 스킬은 아래에서 브리지가 찾는다. 안내 줄이 남으면 "esta 실행" 을 알아듣지 못한다
-      if (choice === undefined && !passport && !(msg = unname(msg)) && String(message ?? "").trim()) return refuse(HELLO);   // 이름만 불렀다. 모델에게 묻지 않고 바로 대답한다
+      if (choice === undefined && !passport && !(msg = unname(msg)) && String(message ?? "").trim() && chatMode !== "gpt") return refuse(HELLO);   // 이름만 불렀다. 모델에게 묻지 않고 바로 대답한다
       // 전화 걸기: 연락처의 이름과 번호가 모델이나 검색으로 나가지 않게 여기서 끝낸다. moduPhone 은 휴대폰 앱이 둔다 (app/node/main.mjs)
       const callTo = choice === undefined && !passport && isLocal(req) && !IN_GUEST && chatMode !== "vm" ? callTarget(msg) : null;
       if (callTo) return send(res, 200, { ...(await callAnswer(callTo, globalThis.moduPhone).catch((e) => ({ text: `연락처를 읽지 못했습니다: ${e.message}` }))), sent: [], blocked: [], saved_to_vm: false });
@@ -1605,6 +1606,11 @@ createServer(async (req, res) => {
         const want = again ?? smsAsk(msg) ?? (asked && msg.trim() ? { to: asked, said: msg.trim().slice(0, 1000) } : null);
         if (want) {
           const write = async (text) => {
+            if (chatMode === "gpt") {   // ChatGPT 를 켜 두었으면 글도 ChatGPT 가 쓴다
+              const vm = myVm(cid), stop = new AbortController(), t = setTimeout(() => stop.abort(new Error("시간이 오래 걸립니다")), 90000); res.once("close", () => stop.abort());
+              if (!vm) { clearTimeout(t); return { why: "모쥐 가 아직 켜지지 않아 글을 다듬지 못했습니다." }; }
+              return gpt.step(vm, `${WRITER}\n\n${text}`, stop.signal).then((x) => ({ text: x }), (e) => { console.error("문자 쓰기 실패(ChatGPT):", e.message); return { why: /로그인/.test(e.message) ? "ChatGPT 에 로그인하면 글을 다듬어 드립니다." : "지금은 글을 써 드리지 못했습니다." }; }).finally(() => clearTimeout(t));
+            }
             if (NO_SHARED && !key) return { why: "글을 써 드리려면 본인 키(LG EXAONE)가 필요합니다." };
             const q = key ? null : quotaOf(req); if (q && !guestClaim(q.who, q.max)) return { why: `오늘 공용 키로 보낼 수 있는 질문 ${q.max}개를 이미 썼습니다.` };
             return askRouter(WRITER, text, { key, model: (await modelFor(req, key)).model, res }).then((t) => ({ text: t }), (e) => { console.error("문자 쓰기 실패:", e.message); return { why: "지금은 글을 써 드리지 못했습니다." }; });
@@ -1614,6 +1620,7 @@ createServer(async (req, res) => {
           return send(res, 200, { ...out, sent: [], blocked: [], saved_to_vm: false });
         }
       }
+      if (chatMode === "gpt") return sendNow(res, 200, { pass: true });   // 전화도 문자도 아니다. 화면이 ChatGPT 에게 묻는다
       // 대화창 팝업에서 고른 버튼. 우리가 보여 준 창의 버튼일 때만 그 버튼 한 번을 허락한다
       let shown = dialogs.get(String(client ?? ""));
       dialogs.delete(String(client ?? "")); lastViews.delete(String(client ?? ""));

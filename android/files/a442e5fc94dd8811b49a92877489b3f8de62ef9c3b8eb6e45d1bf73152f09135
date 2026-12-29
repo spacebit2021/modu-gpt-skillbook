@@ -945,7 +945,7 @@ function showSms(after, s) {
   const note = document.createElement("div");
   add("다시 써 줘", async (b) => {
     b.disabled = true; b.textContent = "쓰는 중…"; note.textContent = "";
-    try { const j = await (await callBridge("/chat", { message: "다시 써 줘", place, client: CLIENT, exaoneKey: myKey(), sms: { to: s.to, said: s.said, not: area.value.trim() || s.draft } })).json(); if (j.sms) area.value = j.sms.draft; if (!j.sms || !/^이렇게/.test(j.text)) note.textContent = j.text ?? j.error ?? "다시 쓰지 못했습니다."; }
+    try { const j = await (await callBridge("/chat", { message: "다시 써 줘", mode: mode === "gpt" ? "gpt" : undefined, place, client: CLIENT, exaoneKey: myKey(), sms: { to: s.to, said: s.said, not: area.value.trim() || s.draft } })).json(); if (j.sms) area.value = j.sms.draft; if (!j.sms || !/^이렇게/.test(j.text)) note.textContent = j.text ?? j.error ?? "다시 쓰지 못했습니다."; }
     catch (e) { note.textContent = `다시 쓰지 못했습니다: ${e.message}`; }
     b.disabled = false; b.textContent = "다시 써 줘";
   }, true);
@@ -1872,7 +1872,11 @@ async function ask(choice, auto, passport, extra) {
   try {
     // 새 일은 고른 실행 위치에서 한다. VM 이 준비되지 않으면 몰래 이 PC 로 넘기지 않고 까닭을 알린다. 하던 일의 다음 걸음은 시작한 곳에서 이어진다
     // 다른 기기의 SKILL 은 그 기기의 Chrome 에서 돌아야 해서 VM 을 기다리지 않는다
-    if (byGpt) { await askGpt(v, answer, view, tell, orStop, sig); return; }
+    if (byGpt) {   // 전화와 문자는 앱이 한다. 그 말이 아니면(pass) ChatGPT 에게 묻는다
+      const j = await orStop(postJson("/chat", { message: v, mode: "gpt", client: CLIENT }).catch(() => ({ pass: true })));
+      if (j.pass) { await askGpt(v, answer, view, tell, orStop, sig); return; }
+      pending.firstChild.firstChild.textContent = "안내"; showText(answer, j.text ?? ""); if (j.call?.length || j.call_allow) showCalls(answer, j.call, j.call_allow, v); if (j.sms) showSms(answer, j.sms); return;
+    }
     const fresh = !choice && (!auto || extra?.start), skillAsk = !LOCAL && (mode === "skill" || !!extra?.start);
     if (!LOCAL && fresh) guest.skill = skillAsk && vmQs.get("vm") !== "0";
     if (fresh && guest.skill) {
