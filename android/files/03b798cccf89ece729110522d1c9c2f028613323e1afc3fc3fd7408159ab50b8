@@ -13,5 +13,8 @@ export function gptPrompt({ question, query, found, now }) {
   const refs = refsOf(found, query); if (!refs.length) return null;
   return { ask: `${RULES} 명령을 실행하거나 파일을 만들지 말고 글로만 답해라.\n\n${answerPrompt({ question, query, refs, history: "(이 대화의 앞부분)", now })}`, refs: refs.map((r) => ({ title: r.title, url: r.url })) };
 }
-/** 휴대폰에서 쓰지 않는 Codex 의 기능을 끈다. 이미 설정이 있으면 건드리지 않는다. VM 은 켤 때마다 스냅샷으로 돌아가므로 새 대화마다 본다 */
-export const LEAN = `mkdir -p ~/.codex; [ -s ~/.codex/config.toml ] || printf '%s\\n' '[features]' 'plugins = false' 'remote_plugin = false' 'apps = false' > ~/.codex/config.toml`;
+/** 모쥐 안의 Codex 설정: 휴대폰에서 쓰지 않는 기능을 끄고, 정한 모델이 있으면 적는다. 사용자가 직접 만든 설정은 건드리지 않는다 */
+export function leanCommand(model = null) {
+  const lines = ["# modu", ...(/^gpt-[\w.-]{1,40}$/.test(model ?? "") ? [`model = "${model}"`] : []), "[features]", "plugins = false", "remote_plugin = false", "apps = false"];
+  return `f=~/.codex/config.toml; mkdir -p ~/.codex; if [ ! -s $f ] || head -n 1 $f | grep -q '^# modu'; then printf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")} > $f; fi`;
+}

@@ -3,17 +3,24 @@
 import { createHash } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 
-const OPS = new Set(["state", "login", "cancel", "logout", "ask", "stop"]), mark = (a) => createHash("sha256").update(a).digest("hex");
+import { modelStore } from "./gpt-model.mjs";
+const MOST = 8, OPS = new Set(["model", "state", "login", "cancel", "logout", "ask", "stop"]), mark = (a) => createHash("sha256").update(a).digest("hex");
 /** call(vm, op, body): VM 의 /codex/op 을 부른다. file: 로그인 정보를 둘 파일. onDone(vm, { thread, again, client }): 답 하나가 끝났다 (스킬이 물었으면 client 없음) */
-export function chatgpt({ call, file, leftMs = 15000, onDone = () => {} }) {
+export function chatgpt({ call, file, prepare = null, leftMs = 15000, onDone = () => {} }) {
   const kept = () => readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
   const keep = async (a) => { await writeFile(`${file}.tmp`, a, { mode: 0o600 }); await rename(`${file}.tmp`, file); };
+  const models = modelStore(`${file}.model`); let set, swaps = 0;   // swaps: 답을 받지 못한 채 모델을 바꾼 횟수. set: 모쥐 의 Codex 설정에 적어 둔 모델
+  /** 모쥐 가 새로 켜졌거나 모델이 바뀌었으면 Codex 의 설정을 적는다 */
+  const ready = async (vm, s) => {
+    const m = await models.pick(await kept()); if (!prepare || (s.job && set === m)) return;
+    set = await prepare(vm, m) === false ? undefined : m;
+  };
   let last = Promise.resolve();   // 한 번에 하나씩. 로그아웃과 보관이 겹치면 지운 것이 되살아난다
   const one = (f) => (last = last.catch(() => {}).then(f));
   let asked = null;   // 아직 끝났다고 알리지 않은 질문. 화면은 끝난 답을 여러 번 물어볼 수 있어 한 번만 알린다
   /** VM 과 보관한 것을 맞춘다. Codex 가 토큰을 새로 받으면 VM 쪽이 새것이다 */
   async function sync(vm, s) {
-    if (asked && s.job?.done && s.job.id === asked.id) { const { client, again } = asked; asked = null; onDone(vm, { thread: s.job.thread, again, client }); }
+    if (asked && s.job?.done && s.job.id === asked.id) { const { client, again } = asked; asked = null; if (s.job.text) onDone(vm, { thread: s.job.thread, again, client }); }   // 답 없이 거절된 것은 세지 않는다. 세는 동안 모쥐 가 느려져 다시 묻기가 늦는다
     if (!s.here) return s; const a = await kept();
     if (!s.login) return a ? call(vm, "auth", { auth: a }) : s;
     if (!a || mark(a) !== s.mark) { const { auth } = await call(vm, "auth"); if (auth) await keep(auth); }
@@ -33,14 +40,16 @@ export function chatgpt({ call, file, leftMs = 15000, onDone = () => {} }) {
   }
   const gpt = (vm, op, body = {}) => one(async () => {
     if (!OPS.has(op)) throw new Error("모르는 요청");
-    if (op === "logout") { await rm(file, { force: true }); return call(vm, op); }
-    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; const q = { text: String(body.text ?? ""), thread: body.thread }; const client = body.client === undefined ? undefined : String(body.client), r = await (client === undefined ? call(vm, "ask", q) : askChat(vm, client, q)); asked = { id: r.id, client, again: !!q.thread }; return r; }
+    if (op === "model") { if (!prepare || ++swaps > MOST) return { model: null }; set = undefined; return { model: await models.next(await kept(), body.error) }; }   // 거절당한 모델을 바꾼다
+    if (op === "login") await models.forget();
+    if (op === "logout") { await rm(file, { force: true }); await models.forget(); return call(vm, op); }
+    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; await ready(vm, s); const q = { text: String(body.text ?? ""), thread: body.thread }; const client = body.client === undefined ? undefined : String(body.client), r = await (client === undefined ? call(vm, "ask", q) : askChat(vm, client, q)); asked = { id: r.id, client, again: !!q.thread }; return r; }
     if (op === "state" && chat && body.client === chat.client) chat.at = Date.now();
-    return sync(vm, await call(vm, op));
+    const s = await sync(vm, await call(vm, op)); if (s.job?.done && !s.job.error) swaps = 0; return s;
   });
   /** 이 기기에 로그인 정보가 있는지. VM 이 꺼져 있어도 안다 */
   gpt.has = async () => !!await kept();
-  gpt.forget = () => one(() => rm(file, { force: true }));
+  gpt.forget = () => one(async () => { await rm(file, { force: true }); await models.forget(); });
   let line = Promise.resolve();   // Codex 는 한 번에 하나만 답한다. opencode 는 제목과 답을 함께 부탁하기도 한다
   /** 스킬이 한 번 묻고 답이 끝날 때까지 기다린다 */
   gpt.step = (vm, text, signal, { every = 700, busyMs = 240000 } = {}) => {
@@ -54,7 +63,7 @@ export function chatgpt({ call, file, leftMs = 15000, onDone = () => {} }) {
           for (let lost = 0; ; await wait()) {
             signal?.throwIfAborted(); let j; try { j = (await gpt(vm, "state")).job; lost = 0; } catch (e) { if (++lost > 20) throw e; continue; }
             if (j?.id !== r.id) throw new Error("모쥐 가 새로 켜져 답을 받지 못했습니다");
-            if (j.done) { if (j.error) throw new Error(j.error); return j.text; }
+            if (j.done) { if (!j.error) { swaps = 0; return j.text; } if ((await gpt(vm, "model", { error: j.error })).model) break; throw new Error(j.error); }   // 모델만 바꿔 다시 묻는다
           }
         } finally { stepping = false; signal?.removeEventListener("abort", stop); }
       }

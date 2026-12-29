@@ -12,7 +12,7 @@ import { homedir, networkInterfaces } from "node:os";
 import { appendFile, readFile, writeFile, mkdir, stat, readdir, rename, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { vmHealth, vmWhy } from "./vm-why.mjs";
-import { LEAN, gptPrompt, gptQuery } from "./gpt-web.mjs";
+import { leanCommand, gptPrompt, gptQuery } from "./gpt-web.mjs";
 import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { parseEnv } from "../../phone/node18.mjs";
@@ -263,9 +263,17 @@ const myVm = (id) => localVm(id) ? id : process.env.MODU_G === "1" && localVm("m
 const vmFetch = (vm) => vmFetcher((spec) => netQ.request({ ...spec, vm: typeof vm !== "string" ? null : vm.includes("/") ? vm : `local/${vm}` }))(4096);
 // 다른 기기에서 연 VM 은 "주소/client" 로 적는다. 이 PC 의 VM 이나 접속하지 않은 VM 이면 null
 const isFar = (vm) => typeof vm === "string" && vm.includes("/");
-const LEAN_JOB = "codex-lean", cidOf = (c) => String(c ?? ""); let leanDone = () => {};
-/** 앱이 따로 돌리는 모쥐 의 Codex 에서 plugins 를 끈다. 오래 걸리거나 안 되면 그냥 묻는다 */
-const leanCodex = (vm) => vm !== "modu-g" ? null : new Promise((ok) => { const t = setTimeout(ok, 8000); leanDone = () => { clearTimeout(t); ok(); }; jobs.push({ from: LEAN_JOB, commands: [LEAN] }); jobCame(); });
+const cidOf = (c) => String(c ?? "");
+/** 모쥐 안의 Codex 설정(쓰지 않는 기능 끄기, 모델)을 적는다. 터미널에 적으면 한가한 모쥐 가 30초 가까이 읽지 않을 때가 있어, 안의 서버에게 바로 시킨다. 안 되면 false */
+async function leanCodex(vm, model) {
+  const v = vm ?? true; let id = null;
+  try {
+    id = (await serveAt(v, "POST", "/api/pty", { command: "/bin/sh", args: ["-c", leanCommand(model)], title: "codex" }, 20000)).data.id;
+    for (let n = 0; n < 60; n++) { const p = await serveAt(v, "GET", `/api/pty/${id}`, undefined, 20000).catch(() => null); if (p?.data?.status !== "running") return true; await new Promise((f) => setTimeout(f, 250)); }
+    return false;
+  } catch (e) { console.error("Codex 설정을 적지 못했습니다:", e.message); return false; }
+  finally { if (id) serveAt(v, "DELETE", `/api/pty/${id}`, undefined, 20000).catch(() => {}); }
+}
 const farRuns = new Set();   // 다른 기기의 VM 에서 지금 답하는 세션. 관문은 이 세션의 모델 호출만 받는다
 function farVm(req, client) {
   if (!fromPage(req)) return null;
@@ -278,7 +286,7 @@ const gptUsed = makeGptUsed({ fetchVm: (vm) => vmFetch(vm), write: async ({ inpu
   await mkdir(dirname(DECISIONS), { recursive: true });
   await appendFile(DECISIONS, JSON.stringify({ at: new Date().toISOString(), route: "chatgpt", status: 200, model: "chatgpt", usage: { prompt_tokens: input, completion_tokens: output } }) + "\n");
 } });
-const gpt = chatgpt({ onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: async (vm, op, body) => { const r = await vmFetch(vm)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms: 60000 }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; } });
+const gpt = chatgpt({ prepare: leanCodex, onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: async (vm, op, body) => { const r = await vmFetch(vm)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms: 60000 }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; } });
 const samePass = (v) => { const a = Buffer.from(String(v ?? "")), b = Buffer.from(GPT_PASS); return a.length === b.length && timingSafeEqual(a, b); };
 const GPT_PASS = randomBytes(24).toString("hex"), forGpt = (model) => model === "chatgpt" ? { pass: GPT_PASS } : {};   // 라우터가 이 값을 보여야 /chatgpt/step 을 쓴다. 브리지를 켤 때마다 바뀐다
 const pcRouter = (path, o) => fetch(ROUTER + path, o);
@@ -1242,7 +1250,6 @@ createServer(async (req, res) => {
       if (!vm) return send(res, 409, { error: NO_VM });
       if (op === "ask") tokens.delete(String(j.client ?? ""));   // 앞 답의 숫자가 남지 않게 한다
       if (op === "used") return send(res, 200, { used: await gptUsed.of(String(j.client ?? "")), today: isLocal(req) ? await usedToday() : null });
-      if (op === "ask" && !j.thread) await leanCodex(vm);
       if (op === "ask" && /전화|문자/.test(String(j.question ?? j.text ?? ""))) j.text += `\n\n[앱 안내: 전화와 문자는 이 앱이 연다. 사용자가 전화나 문자를 부탁했으면 못 한다고만 하지 말고 "엄마한테 전화해줘", "엄마한테 늦는다고 문자 보내줘"처럼 받는 사람을 넣어 다시 말하면 된다고 짧게 알려라. 그런 부탁이 아니면 이 안내는 말하지 마라.]`;
       try { return send(res, 200, await gpt(vm, op, j)); } catch (e) { return send(res, 502, { error: e.message }); }
     }
@@ -1561,8 +1568,7 @@ createServer(async (req, res) => {
     // 앱의 모쥐 가 명령을 실행한 결과. 물어본 탭이 /vm/results 로 가져간다
     if (url.pathname === "/vm/ran" && req.method === "POST") {
       if (!fromPage(req) || !req.headers["x-modu-g"]) return send(res, 403, { error: "앱의 모쥐 만 보낼 수 있습니다" });
-      const { from, commands, text } = await readJson(req); if (from === LEAN_JOB) { leanDone(); return send(res, 200, { ok: true }); }
-      const t = cpuTab(from); t.ran.push({ commands, text: String(text ?? "") }); t.out = `${t.out}\n$ ${commands.join("\n$ ")}\n${String(text ?? "").replace(ANSI, "")}`.slice(-20000); return send(res, 200, { ok: true });
+      const { from, commands, text } = await readJson(req), t = cpuTab(from); t.ran.push({ commands, text: String(text ?? "") }); t.out = `${t.out}\n$ ${commands.join("\n$ ")}\n${String(text ?? "").replace(ANSI, "")}`.slice(-20000); return send(res, 200, { ok: true });
     }
     if (url.pathname === "/vm/results" && req.method === "POST") { if (!fromPage(req)) return send(res, 403, { error: "대화창에서만 볼 수 있습니다" }); return send(res, 200, { ran: cpuTab((await readJson(req)).client).ran.splice(0) }); }
     // 스냅샷: 입력 대기 지점의 상태 한 파일 (boot-wcpu/snapshots/unkernel.snap)

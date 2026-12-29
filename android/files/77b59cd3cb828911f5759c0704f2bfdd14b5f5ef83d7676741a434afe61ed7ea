@@ -1993,6 +1993,7 @@ async function askGpt(v, answer, view, tell, orStop, sig, web = {}) {
     if (!j.text && quiet > 45000) tell(`ChatGPT 의 답을 기다리는 중… ${Math.floor(quiet / 1000)}초\n휴대폰이 느리면 몇 분 걸릴 수 있습니다. 인터넷이 끊겼으면 멈추고 다시 물어봐 주세요.`);
   }
   if (gptThread && /no rollout found|thread\/resume failed/i.test(j.error ?? "")) { gptThread = null; tell("모쥐 가 새로 켜져 앞 대화를 잊었습니다. 새 대화로 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, web); }
+  if (/model is not supported/i.test(j.error ?? "")) { const m = (await orStop(gptCall("model", { error: j.error }).catch(() => ({})))).model; if (m) { tell(`이 계정에서 쓸 수 있는 모델(${m})로 바꿔 다시 묻는 중…`); return askGpt(v, answer, view, tell, orStop, sig, web); } }
   gptThread = j.thread ?? gptThread; gptTokens(view);
   showText(answer, j.error ? `${j.text ? `${j.text}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text || "(빈 응답)");
   if (web.refs?.length && j.text && !j.error) { const used = new Set([...j.text.matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)].flatMap((m) => m[1].split(",").map(Number))), all = web.refs.map((r, i) => ({ n: i + 1, ...r })), hit = all.filter((r) => used.has(r.n)); showSources(answer, hit.length ? hit : all.slice(0, 3)); }
