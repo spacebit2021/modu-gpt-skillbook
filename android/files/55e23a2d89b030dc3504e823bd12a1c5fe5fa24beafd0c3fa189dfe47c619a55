@@ -5,7 +5,7 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 
 const OPS = new Set(["state", "login", "cancel", "logout", "ask", "stop"]), mark = (a) => createHash("sha256").update(a).digest("hex");
 /** call(vm, op, body): VM 의 /codex/op 을 부른다. file: 로그인 정보를 둘 파일 */
-export function chatgpt({ call, file }) {
+export function chatgpt({ call, file, leftMs = 15000 }) {
   const kept = () => readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
   const keep = async (a) => { await writeFile(`${file}.tmp`, a, { mode: 0o600 }); await rename(`${file}.tmp`, file); };
   let last = Promise.resolve();   // 한 번에 하나씩. 로그아웃과 보관이 겹치면 지운 것이 되살아난다
@@ -17,10 +17,23 @@ export function chatgpt({ call, file }) {
     if (!a || mark(a) !== s.mark) { const { auth } = await call(vm, "auth"); if (auth) await keep(auth); }
     return s;
   }
+  let chat = null, stepping = false;   // chat: 대화창이 시킨 마지막 질문 { id, client, at(마지막으로 물어본 때) }
+  /** 대화창의 질문. 답하는 중에 화면이 새로 열렸으면 앞 질문은 받을 곳이 없다. 그것을 멈추고 새 질문을 받는다 */
+  async function askChat(vm, client, q) {
+    let r; try { r = await call(vm, "ask", q); } catch (e) {
+      if (!/답하는 중/.test(e.message)) throw e;
+      if (stepping) throw new Error("스킬이 ChatGPT 를 쓰고 있어 아직 답하는 중입니다. 끝난 뒤 다시 물어봐 주세요");
+      if (chat && chat.client !== client && Date.now() - chat.at < leftMs) throw new Error("다른 화면에서 ChatGPT 가 답하는 중입니다. 그 화면에서 멈추거나 끝난 뒤 다시 물어봐 주세요");
+      await call(vm, "stop"); for (let n = 0; n < 25 && (await call(vm, "state")).job?.done === false; n++) await new Promise((f) => setTimeout(f, 200));
+      r = await call(vm, "ask", q);
+    }
+    chat = { id: r.id, client, at: Date.now() }; return r;
+  }
   const gpt = (vm, op, body = {}) => one(async () => {
     if (!OPS.has(op)) throw new Error("모르는 요청");
     if (op === "logout") { await rm(file, { force: true }); return call(vm, op); }
-    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; return call(vm, "ask", { text: String(body.text ?? ""), thread: body.thread }); }
+    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; const q = { text: String(body.text ?? ""), thread: body.thread }; return body.client === undefined ? call(vm, "ask", q) : askChat(vm, String(body.client), q); }
+    if (op === "state" && chat && body.client === chat.client) chat.at = Date.now();
     return sync(vm, await call(vm, op));
   });
   /** 이 기기에 로그인 정보가 있는지. VM 이 꺼져 있어도 안다 */
@@ -34,14 +47,14 @@ export function chatgpt({ call, file }) {
         signal?.throwIfAborted();
         try { r = await gpt(vm, "ask", { text }); } catch (e) { if (!/답하는 중/.test(e.message) || Date.now() - began > busyMs) throw e; await wait(); continue; }   // 대화창의 ChatGPT 가 쓰는 중
         if (r.need_login) throw new Error("ChatGPT 로그인이 필요합니다. 스킬북에서 로그인해 주세요");
-        const stop = () => gpt(vm, "stop").catch(() => {}); signal?.addEventListener("abort", stop, { once: true });
+        stepping = true; const stop = () => gpt(vm, "stop").catch(() => {}); signal?.addEventListener("abort", stop, { once: true });
         try {
           for (let lost = 0; ; await wait()) {
             signal?.throwIfAborted(); let j; try { j = (await gpt(vm, "state")).job; lost = 0; } catch (e) { if (++lost > 20) throw e; continue; }
             if (j?.id !== r.id) throw new Error("모쥐 가 새로 켜져 답을 받지 못했습니다");
             if (j.done) { if (j.error) throw new Error(j.error); return j.text; }
           }
-        } finally { signal?.removeEventListener("abort", stop); }
+        } finally { stepping = false; signal?.removeEventListener("abort", stop); }
       }
     };
     const p = line.then(work); line = p.catch(() => {}); return p;

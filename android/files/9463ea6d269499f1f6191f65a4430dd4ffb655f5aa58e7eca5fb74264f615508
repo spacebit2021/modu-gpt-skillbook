@@ -1945,7 +1945,7 @@ async function ask(choice, auto, passport, extra) {
     }
   } catch (e) {
     if (sig.aborted) { answer.textContent = "멈췄습니다. 다른 질문을 바로 보낼 수 있습니다."; await new Promise((r) => setTimeout(r, 1200)); }   // 브리지가 하던 실행을 끝낼 시간
-    else answer.textContent = `오류: ${e.message}  (모두의 쥐피티 UI 서버 127.0.0.1:8790 확인)`;
+    else answer.textContent = `오류: ${e.message}${e instanceof TypeError ? "  (모두의 쥐피티 UI 서버 127.0.0.1:8790 확인)" : ""}`;
   } finally {
     clearInterval(timer); wait.remove();
     foldable(answer);
@@ -1967,12 +1967,13 @@ const gptCall = (op, body = {}) => postJson(`/chatgpt/${op}`, { client: CLIENT, 
 let gptThread = null;
 async function gptState() { const s = await gptCall("state").catch(() => null); $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "내 ChatGPT 계정으로 답합니다" : "질문하면 로그인을 안내합니다"; $("gptOut").hidden = !s?.login; }
 $("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; $("gptOut").disabled = false; gptState(); gptBook(); };
+const GPT_QUIET = 180000, GPT_WORK = 600000;   // 아무 소식이 없을 때 기다리는 시간. 명령을 돌리는 중이면 더 기다린다
 async function askGpt(v, answer, view, tell, orStop, sig) {
   const why = await orStop(readyVmSkill(tell)); if (why) { answer.textContent = why; return; }
   tell("ChatGPT 에 묻는 중…");
   const r = await orStop(gptCall("ask", { text: v, thread: gptThread }));
   if (r.need_login) { answer.parentElement.firstChild.firstChild.textContent = "안내"; answer.textContent = "ChatGPT 로그인이 필요합니다."; showGptLogin(v); return; }
-  let seen = 0, j = null, lost = 0;
+  let seen = 0, j = null, lost = 0, was = "", moved = Date.now();
   sig.addEventListener("abort", () => gptCall("stop").catch(() => {}), { once: true });
   for (;; await orStop(new Promise((f) => setTimeout(f, 800)))) {
     try { j = (await orStop(gptCall("state"))).job; lost = 0; } catch (e) { if (sig.aborted || ++lost > 20) throw e; continue; }
@@ -1980,7 +1981,11 @@ async function askGpt(v, answer, view, tell, orStop, sig) {
     for (; seen < j.steps.length; seen++) view.add({ t: Date.now(), kind: "tool", text: j.steps[seen] });
     if (j.text) tell(j.text);
     if (j.done) break;
+    const now = `${j.steps.length} ${j.text}`; if (now !== was) { was = now; moved = Date.now(); } const quiet = Date.now() - moved;
+    if (quiet > (j.steps.length ? GPT_WORK : GPT_QUIET)) { await gptCall("stop").catch(() => {}); answer.textContent = `${j.text ? `${j.text}\n\n` : ""}ChatGPT 가 ${Math.round(quiet / 60000)}분 동안 소식이 없어 멈췄습니다. 인터넷 연결(와이파이, VPN)을 확인하고 다시 물어봐 주세요.`; return; }
+    if (!j.text && quiet > 45000) tell(`ChatGPT 의 답을 기다리는 중… ${Math.floor(quiet / 1000)}초\n보통보다 오래 걸립니다. 인터넷이 느리거나 끊겼을 수 있습니다.`);
   }
+  if (gptThread && /no rollout found|thread\/resume failed/i.test(j.error ?? "")) { gptThread = null; tell("모쥐 가 새로 켜져 앞 대화를 잊었습니다. 새 대화로 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig); }
   gptThread = j.thread ?? gptThread;
   showText(answer, j.error ? `${j.text ? `${j.text}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text || "(빈 응답)");
   if (/log(ged)? ?in|unauthorized|401|sign in|refresh token/i.test(j.error ?? "")) showGptLogin(v, true);
