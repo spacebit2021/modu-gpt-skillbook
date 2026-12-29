@@ -1,0 +1,72 @@
+// 모쥐 안에서 Codex 를 켜 둔 채 쓰는 도우미. 질문마다 `codex exec` 를 새로 켜면 켜는 데만 답보다 오래 걸린다 (휴대폰에서는 1분이 넘는다).
+// 여기서는 `codex app-server` 를 한 번 켜 두고 질문만 보낸다. 브리지가 모쥐 안 서버의 /api/pty 로 넣고(codex-fast.mjs), 4099 로 부른다.
+// 중계(vm-relay.mjs)는 스냅샷에 들어 있어 고칠 수 없으므로 따로 둔다. 로그인은 그대로 중계가 한다
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import http from "node:http";
+import { pathToFileURL } from "node:url";
+
+export function keeper({ bin = "/usr/local/bin/codex", home = `${process.env.HOME}/.codex`, work = `${process.env.HOME}/work`, args = ["app-server"] } = {}) {
+  let srv = null, job = null, n = Date.now();   // 번호가 중계의 번호(1, 2, …)와 겹치지 않게 한다
+  const auth = () => { try { return readFileSync(`${home}/auth.json`, "utf8"); } catch { return null; } };
+  const fail = (j, why) => { if (j && !j.done) { j.done = true; j.error = j.stopped ? "멈췄습니다" : String(why).slice(0, 600); } };
+  /** 켜져 있으면 그것을, 아니면 새로 켠다 */
+  function up() {
+    if (srv) return srv; mkdirSync(home, { recursive: true, mode: 0o700 }); mkdirSync(work, { recursive: true });
+    const p = spawn(bin, args, { cwd: work, env: { ...process.env, CODEX_HOME: home }, stdio: ["pipe", "pipe", "pipe"] }), s = { p, wait: new Map(), open: new Set(), dead: new Set(), spare: null, id: 0, err: "" }; let rest = "";
+    const gone = (why) => { if (srv === s) srv = null; for (const w of s.wait.values()) w.bad(new Error(why)); s.wait.clear(); if (job?.srv === s) fail(job, why); };
+    s.write = (m) => p.stdin.write(JSON.stringify(m) + "\n");
+    s.rpc = (method, params) => new Promise((ok, bad) => { const id = ++s.id; s.wait.set(id, { ok, bad }); s.write({ id, method, params }); });
+    p.stdin.on("error", () => {}); p.on("error", (e) => gone(e.message)); p.on("close", (c) => gone(s.err.trim().split("\n").at(-1)?.slice(0, 600) || `종료 코드 ${c}`));
+    p.stderr.setEncoding("utf8").on("data", (d) => { s.err = (s.err + d).slice(-2000); });
+    p.stdout.setEncoding("utf8").on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop(); for (const x of l) { let m; try { m = JSON.parse(x); } catch { continue; } take(s, m); } });
+    s.ready = s.rpc("initialize", { clientInfo: { name: "modu_gpt", title: "modu-gpt", version: "1" }, capabilities: { optOutNotificationMethods: ["item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/commandExecution/outputDelta", "item/fileChange/outputDelta"] } }).then(() => s.write({ method: "initialized" }));
+    s.ready.catch(() => {}); return srv = s;
+  }
+  function take(s, m) {
+    if (m.id !== undefined && !m.method) { const w = s.wait.get(m.id); s.wait.delete(m.id); return m.error ? w?.bad(new Error(m.error.message ?? "오류")) : w?.ok(m.result); }
+    if (m.id !== undefined) return s.write({ id: m.id, error: { code: -32601, message: "물어볼 화면이 없습니다" } });   // 허락을 물을 화면이 없다
+    const j = job, q = m.params ?? {}, it = q.item; if (!j || j.done || j.srv !== s || q.threadId !== j.thread || s.dead.has(q.turnId ?? q.turn?.id)) return;   // dead: 멈춘 질문. 늦게 온 소식이 다음 질문에 섞이지 않게 한다
+    if (m.method === "item/agentMessage/delta") { if (j.item !== q.itemId) { j.item = q.itemId; j.text = ""; } j.text += q.delta; }
+    else if (m.method === "item/completed" && it?.type === "agentMessage") { j.item = it.id; j.text = it.text; }
+    else if (m.method === "item/started" && it?.type === "commandExecution") j.steps.push(`실행: ${String(it.command).replace(/^\/bin\/bash -lc /, "").slice(0, 300)}`);
+    else if (m.method === "item/completed" && it?.type === "webSearch") j.steps.push(`웹 검색: ${String(it.query ?? "").slice(0, 200)}`);
+    else if (m.method === "item/completed" && it?.type === "fileChange") for (const c of it.changes ?? []) j.steps.push(`파일: ${c.path}`);
+    else if (m.method === "thread/tokenUsage/updated") { const u = q.tokenUsage ?? {}, a = u.total, b = u.last; if (a && b) { j.base ??= { input: a.inputTokens - b.inputTokens, output: a.outputTokens - b.outputTokens }; j.used = { input: a.inputTokens - j.base.input, output: a.outputTokens - j.base.output }; } }   // 알려 주는 수는 대화의 누적이다. 이 질문의 몫만 남긴다
+    else if (m.method === "error" && !q.willRetry) j.error = String(q.error?.message ?? "오류").slice(0, 600);
+    else if (m.method === "turn/completed") { const t = q.turn ?? {}; if (t.status === "completed") { j.error = null; j.done = true; } else fail(j, t.error?.message ?? j.error ?? "답이 끝나지 않았습니다"); }
+  }
+  // 권한을 물을 화면이 없으므로 묻지 않는다. 대신 Codex 의 울타리(작업 폴더에만 쓰기, 명령은 인터넷 없음) 안에서만 일한다
+  const how = (model) => ({ cwd: work, approvalPolicy: "never", sandbox: "workspace-write", ...(model && { model }) });
+  const fresh = (s, model) => s.ready.then(() => s.rpc("thread/start", how(model)));
+  async function turn(j, text, thread, model) {
+    const s = j.srv; await s.ready; if (j.done) return;
+    if (thread && s.open.has(thread)) j.thread = thread;
+    else { const got = !thread && s.spare?.model === (model ?? null) ? s.spare.p : null; if (got) s.spare = null;
+      const r = await (thread ? s.rpc("thread/resume", { threadId: thread, ...how(model) }) : got ? got.catch(() => fresh(s, model)) : fresh(s, model)); j.thread = r.thread.id; s.open.add(j.thread); }
+    if (j.done) return;
+    j.turn = (await s.rpc("turn/start", { threadId: j.thread, input: [{ type: "text", text }], ...(model && { model }) })).turn?.id; if (j.stopped) cut(j);
+  }
+  const cut = (j) => { if (j.turn) j.srv.dead.add(j.turn), j.srv.rpc("turn/interrupt", { threadId: j.thread, turnId: j.turn }).catch(() => {}); };
+  const ops = {
+    state() { const a = auth(); return { here: existsSync(bin), login: !!a, mark: a && createHash("sha256").update(a).digest("hex"), device: null, waiting: false, failed: null, warm: !!srv, job: job && { id: job.id, done: job.done, text: job.text, steps: job.steps, thread: job.thread, error: job.error, used: job.used } }; },
+    /** 미리 켜고 빈 대화도 하나 만들어 둔다. 첫 질문이 기다리지 않는다 */
+    warm({ model = null } = {}) { if (auth()) { const s = up(); if (!s.spare && !s.open.size) { s.spare = { model, p: fresh(s, model) }; s.spare.p.catch(() => {}); } } return ops.state(); },
+    ask({ text, thread, model }) {
+      if (job && !job.done) throw new Error("아직 앞의 질문에 답하는 중입니다");
+      const j = job = { id: ++n, srv: up(), done: false, text: "", steps: [], thread: null, error: null };
+      turn(j, String(text), /^[0-9a-f-]{36}$/.test(thread ?? "") ? thread : null, model).catch((e) => fail(j, e.message)); return { id: j.id };
+    },
+    stop() { if (job && !job.done) { const j = job; j.stopped = true; cut(j); fail(j, "멈췄습니다"); } return ops.state(); },
+    /** 계정이 바뀌었다. 다음 질문 때 새로 켠다 */
+    reset() { ops.stop(); const s = srv; srv = null; s?.p.kill(); return ops.state(); },
+  };
+  return ops;
+}
+export const serve = (ops) => http.createServer((req, res) => {
+  const end = (code, o) => res.writeHead(code, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(o)), op = /^\/codex\/(\w+)$/.exec(req.url)?.[1]; let b = "";
+  if (!op || !Object.hasOwn(ops, op)) return void end(404, { error: { message: "모르는 요청" } });
+  req.setEncoding("utf8").on("data", (d) => { b += d; }).on("end", () => { try { end(200, ops[op](b ? JSON.parse(b) : {})); } catch (e) { end(400, { error: { message: e.message } }); } });
+});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) serve(keeper()).listen(4099, "0.0.0.0");

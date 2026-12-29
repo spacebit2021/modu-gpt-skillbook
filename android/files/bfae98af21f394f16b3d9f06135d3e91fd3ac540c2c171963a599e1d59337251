@@ -12,6 +12,8 @@ export function totalOf(text) {
   const n = (k) => Number(new RegExp(`"${k}":(\\d+)`).exec(text)?.[1] ?? NaN), input = n("input_tokens"), output = n("output_tokens");
   return Number.isFinite(input) && Number.isFinite(output) ? { input, output } : null;
 }
+/** 기록에 적힌, 마지막 질문에 실제로 답한 모델 */
+export const modelOf = (text) => [...String(text).matchAll(/"type":"turn_context".*?"model":"([\w.:-]{1,60})"/g)].at(-1)?.[1] ?? null;
 /** fetchVm(vm): 그 모쥐 의 서버를 부르는 함수. write({ input, output }, client): 답 하나의 몫을 적는다 */
 export function makeGptUsed({ fetchVm, write, every = 1500, ms = 40000 }) {
   const totals = new Map(), last = new Map(); let line = Promise.resolve();
@@ -20,21 +22,22 @@ export function makeGptUsed({ fetchVm, write, every = 1500, ms = 40000 }) {
     const get = async (path, headers) => { const r = await fetchVm(vm)(path, { headers, ms }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; }, day = dayOf(thread);
     const { data } = await (await get(`/api/fs/list?path=${encodeURIComponent(`${ROOT}/${day}`)}`)).json();
     const name = data.map((x) => x.path.split("/").at(-1)).find((n) => n.endsWith(`-${thread}.jsonl`)); if (!name) return null;
-    return totalOf(await (await get(`/api/fs/read/${day}/${name}?location%5Bdirectory%5D=${encodeURIComponent(ROOT)}`, { range: `bytes=-${TAIL}` })).text());
+    const text = await (await get(`/api/fs/read/${day}/${name}?location%5Bdirectory%5D=${encodeURIComponent(ROOT)}`, { range: `bytes=-${TAIL}` })).text(), total = totalOf(text), model = modelOf(text);
+    return total && { total, model };
   };
   /** Codex 가 막 끝난 뒤에는 모쥐 가 30초쯤 느리다. 읽기만 하므로 다시 보내도 된다 */
   const read = async (vm, thread) => { for (let n = 1; ; n++) try { return await readOnce(vm, thread); } catch (e) { if (n >= 3) throw e; await zz(every); } };
   /** 답이 끝났다. again: 앞 대화를 이은 질문인가. Codex 의 수는 그 대화의 누적이라 앞의 수를 빼야 이번 몫이다 */
   const count = async (vm, thread, again) => {
-    const now = await read(vm, thread); if (!now) return null;
+    const got = await read(vm, thread); if (!got) return null; const now = got.total, name = got.model && { model: got.model };
     const was = totals.get(thread); totals.set(thread, now);
-    if (!was) return again ? null : now;   // 브리지가 새로 켜져 앞의 수를 모른다. 두 번 세느니 이번은 세지 않는다
-    return now.input >= was.input && now.output >= was.output ? { input: now.input - was.input, output: now.output - was.output } : now;
+    if (!was) return again ? name : { ...now, ...name };   // 브리지가 새로 켜져 앞의 수를 모른다. 두 번 세느니 이번은 세지 않는다
+    return now.input >= was.input && now.output >= was.output ? { input: now.input - was.input, output: now.output - was.output, ...name } : { ...now, ...name };
   };
   return {
-    done(vm, { thread, again, client }) {
+    done(vm, { thread, again, client, used }) {   // used: 켜 둔 Codex 가 알려 준 수. 있으면 모쥐 안의 기록을 읽지 않는다
       if (!ID.test(thread ?? "")) return;
-      const p = line = line.then(async () => { const u = await count(vm, thread, again); if (u && (u.input || u.output)) await write(u, client); return u; }).catch((e) => { console.error("ChatGPT 토큰을 세지 못함:", e.message); return null; });
+      const p = line = line.then(async () => { const u = Number.isFinite(used?.input) && Number.isFinite(used?.output) ? used : await count(vm, thread, again); if (u && (u.input || u.output)) await write(u, client); return u; }).catch((e) => { console.error("ChatGPT 토큰을 세지 못함:", e.message); return null; });
       if (client !== undefined) last.set(client, p);
     },
     /** 이 화면의 마지막 답이 쓴 수. 아직 세는 중이면 기다린다 */

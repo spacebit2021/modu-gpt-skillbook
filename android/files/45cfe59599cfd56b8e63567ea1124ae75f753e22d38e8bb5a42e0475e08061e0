@@ -15,6 +15,6 @@ export function gptPrompt({ question, query, found, now }) {
 }
 /** 모쥐 안의 Codex 설정: 휴대폰에서 쓰지 않는 기능을 끄고, 정한 모델이 있으면 적는다. 사용자가 직접 만든 설정은 건드리지 않는다 */
 export function leanCommand(model = null) {
-  const lines = ["# modu", ...(/^gpt-[\w.-]{1,40}$/.test(model ?? "") ? [`model = "${model}"`] : []), "[features]", "plugins = false", "remote_plugin = false", "apps = false"];
+  const lines = ["# modu", ...(/^gpt-[\w.-]{1,40}$/.test(model ?? "") ? [`model = "${model}"`] : []), "[analytics]", "enabled = false", "[features]", "plugins = false", "remote_plugin = false", "apps = false"];
   return `f=~/.codex/config.toml; mkdir -p ~/.codex; if [ ! -s $f ] || head -n 1 $f | grep -q '^# modu'; then printf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")} > $f; fi`;
 }

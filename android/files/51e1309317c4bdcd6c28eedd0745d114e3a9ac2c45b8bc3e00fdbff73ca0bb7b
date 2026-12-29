@@ -110,7 +110,14 @@ function keep() {
   input, textarea { flex: 1; padding: 8px; font: inherit; border: 1px solid #ccc; border-radius: 6px; }
   textarea { resize: none; height: 56px; }
   button { padding: 8px 14px; border: 0; border-radius: 6px; background: #3b6fd8; color: #fff; cursor: pointer; font: inherit; }
-  button.gray { background: #777; } .row:has(> #gptGo) { flex-wrap: wrap; } .row > :is(#detail, #logOpen, #gptGo) { white-space: nowrap; padding-left: 10px; padding-right: 10px; } #gptGo[aria-pressed=true] { background: #9fd; color: #123; font-weight: 600; }
+  button.gray { background: #777; } .row:has(> #gptGo) { flex-wrap: wrap; } .row > :is(#detail, #logOpen, #gptGo, #gptOut) { white-space: nowrap; padding-left: 10px; padding-right: 10px; } #gptGo[aria-pressed=true] { background: #9fd; color: #123; font-weight: 600; }
+  #gptOut { background: #fff; color: #444; border: 1px solid #99a; }   /* 켜고 끄는 단추와 헷갈리지 않게 테두리만 */
+  @media (max-width: 620px) { body.gpt .row > :is(#detail, #logOpen, #gptGo, #gptOut) { font-size: min(calc(14px * var(--k, 1)), 4.3vw); padding-left: 7px; padding-right: 7px; } body.gpt:not(.lite) .row > #gptGo { order: -2; } body.gpt:not(.lite) .row > #gptOut { order: -1; } }   /* 휴대폰에서 세 단추가 한 줄에 들어가게 */
+  #duoPick { white-space: nowrap; align-self: center; } #duoPick label { display: inline-flex; align-items: center; gap: .3em; padding: 6px 4px; margin-left: 6px; cursor: pointer; } #duoPick input { flex: none; width: 1.15em; height: 1.15em; margin: 0; accent-color: #1a4f9c; }
+  /* 같이보기: 두 답만 나란히. 좁은 화면에서는 위아래로 두되 둘 다 한 화면에 들어오게 하고 각각 넘겨 본다 */
+  #chat.together .duo { display: inline-block; vertical-align: top; box-sizing: border-box; width: calc(50% - 5px); padding: 8px 10px; border: 1px solid #cdd5df; border-radius: 8px; overflow-wrap: anywhere; } #chat.together .duo.ours { margin-right: 10px; border-color: #9db7e6; }
+  #chat.together .duo:has(> .answer:not(:empty)) :is(.think, .steps), #chat.together .duo :is(.sources, div.skilllog) { display: none; }
+  @media (max-width: 620px) { #chat.together .duo { display: block; width: auto; max-height: calc(50% - 6px); overflow: auto; margin-bottom: 8px; } #chat.together .duo.ours { margin-right: 0; } }
   button:disabled { background: #aaa; }
   pre { flex: 1; margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; word-break: break-all; font: 13px/1.45 Consolas, monospace; background: #111; color: #ddd; }
   #chat { flex: 1; overflow: auto; padding: 12px 14px; }
@@ -283,7 +290,7 @@ function keep() {
   </section>
   <section>
     <h2 id="chatTitle">대화창 <span class="onlyGpt">(모두의 쥐피티 + ChatGPT) <span class="model">· 사용 중: 모두의 AI, ChatGPT (내 계정)</span></span><span class="notGpt">(모두의 쥐피티<span class="fullOnly">가 Chrome 을 조작하고 결과를 요약한다</span>)</span> <span class="model fullOnly notGpt" title="라우터 auto: 기본은 LG K-EXAONE, 어려운 요청은 Claude 로 보낼 수 있다">· 사용 중: <span id="model">모두의 쥐피티 (K-EXAONE)</span><span id="whoseKey"></span></span><span class="model fullOnly"><span id="tok" role="status"></span><span id="total"></span></span></h2>
-    <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button> <button id="gptGo" class="gray" type="button" aria-pressed="false" title="모두의 AI 와 내 ChatGPT 계정의 답을 함께 보여 줍니다. 다시 누르면 ChatGPT 를 끕니다" hidden>ChatGPT 연결</button></div>
+    <div class="row"><button id="detail" class="gray" type="button"></button> <button id="logOpen" class="gray" type="button" hidden></button> <button id="gptGo" class="gray" type="button" aria-pressed="false" title="모두의 AI 와 내 ChatGPT 계정의 답을 함께 보여 줍니다. 다시 누르면 ChatGPT 를 끕니다" hidden>ChatGPT 연결</button> <button id="gptOut" class="onlyGpt" type="button" title="이 기기에서 ChatGPT 계정을 로그아웃합니다" hidden>로그아웃</button> <span id="duoPick" class="onlyGpt" role="radiogroup" aria-label="두 답을 보는 방법"><label title="답을 위아래로 두고 과정과 출처까지 봅니다"><input type="radio" name="duoView" value="detail" checked>상세보기</label><label title="모두의 AI 와 ChatGPT 의 답만 나란히 놓고 봅니다"><input type="radio" name="duoView" value="together">같이보기</label></span></div>
     <div id="chat"><div id="passRow" hidden><b id="passTitle"></b><p id="passHelp"></p><button id="passBtn" type="button">여권 올리기</button> <button id="passFake" type="button" class="gray" hidden>연습용 사진 쓰기</button><input id="passFile" type="file" accept="image/jpeg,image/png" hidden><p id="passMsg" class="muted" role="status"></p></div></div>
     <div class="row">
       <textarea id="msg" placeholder="질문 입력 (Ctrl+Enter 로 보냄)"></textarea>
@@ -300,7 +307,7 @@ function keep() {
       <button type="button" data-place="vm">모쥐 (기본)</button>
       <button type="button" data-place="pc">이 PC</button>
     </div>
-    <div id="gptTools" class="skilltools" hidden><span id="gptWho" class="muted" role="status"></span> <button id="gptOut" class="gray" type="button" hidden>ChatGPT 로그아웃</button></div>
+    <div id="gptTools" class="skilltools" hidden><span id="gptWho" class="muted" role="status"></span></div>
     <div id="skillTools" class="skilltools" hidden><button id="skillbook" class="gray" type="button" aria-expanded="false" aria-controls="book">스킬북 보기</button> <a id="makeSkill" class="btnlink" href="/web/skill-maker.html" target="_blank" rel="noopener">스킬 제작 v2</a></div>
     <p id="bookVer" role="status" style="margin:0;padding:0 14px 12px;font-size:18px" hidden></p>
     <div id="micRow"><button id="mic" type="button" aria-labelledby="micText" title="말한 음성은 Chrome 이 구글로 보내 글로 바꿉니다"><svg class="face" viewBox="17 19 74 74" aria-hidden="true"><path fill="#99ffdd" d="M19,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#99ffdd" d="M59,38a15,15 0 1 0 30,0a15,15 0 1 0 -30,0z"/><path fill="#ff9db0" d="M25.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#ff9db0" d="M65.5,38a8.5,8.5 0 1 0 17,0a8.5,8.5 0 1 0 -17,0z"/><path fill="#99ffdd" d="M36,43h36a11,11 0 0 1 11,11v11a11,11 0 0 1 -11,11h-19c-2,10 -11,16 -25,14c7,-1 11,-6 11,-14h-3a11,11 0 0 1 -11,-11v-11a11,11 0 0 1 11,-11z"/><path fill="#223344" d="M39.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#223344" d="M61.4,56a3.6,3.6 0 1 0 7.2,0a3.6,3.6 0 1 0 -7.2,0z"/><path fill="#ffffff" d="M50.4,66h3.2v5.4h-3.2zM54.4,66h3.2v5.4h-3.2z"/><path fill="#ff9db0" d="M49.4,63.5a4.6,3.5 0 1 0 9.2,0a4.6,3.5 0 1 0 -9.2,0z"/><path fill="none" stroke="#223344" stroke-width="1.7" stroke-linecap="round" d="M44,64l-13,-2M44,67.5l-12,3M64,64l13,-2M64,67.5l12,3"/></svg><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 0 0-7 0v6A3.5 3.5 0 0 0 12 15zm6.5-3.5a6.5 6.5 0 0 1-13 0h-2a8.5 8.5 0 0 0 7.5 8.4V23h2v-3.1a8.5 8.5 0 0 0 7.5-8.4z"/></svg></i></button><span id="micText" role="status">눌러서 말하기</span></div>
@@ -923,6 +930,11 @@ $("gptGo").onclick = async () => {
   if (login === false && mode === "gpt" && !$("ask").disabled && !$("chat").contains($("gptBox"))) showGptLogin();
 };
 $("gptGo").hidden = !LOCAL;
+// 두 답을 보는 방법. 주소(localhost, 127.0.0.1)마다가 아니라 이 기기에 한 번 저장한다. 이미 나온 답도 바로 바뀐다
+const setDuo = (v) => { for (const r of document.querySelectorAll("#duoPick input")) r.checked = r.value === v; $("chat").classList.toggle("together", v === "together"); };
+for (const r of document.querySelectorAll("#duoPick input")) r.onchange = () => { setDuo(r.value); const d = [...document.querySelectorAll("#chat .duo.ours")].at(-1); if (d) showTop(d); postJson("/settings/duo-view", { view: r.value }).catch(() => {}); };
+const showTop = (el) => { $("chat").scrollTop += el.getBoundingClientRect().top - $("chat").getBoundingClientRect().top; };
+if (LOCAL) fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((j) => setDuo(j.duoView)).catch(() => {});
 let webOn = localStorage.getItem("web-search") !== "auto";   // 기본은 웹 검색. 끄면 필요할 때만
 const showWebOn = () => { $("webOn").classList.toggle("on", webOn); $("webOn").setAttribute("aria-pressed", String(webOn)); $("webOn").textContent = `웹 검색${LITE ? "\n" : ": "}${webOn ? "기본" : LITE ? "가끔" : "필요할 때"}`; };
 $("webOn").onclick = () => { webOn = !webOn; localStorage.setItem("web-search", webOn ? "on" : "auto"); showWebOn(); };
@@ -1080,6 +1092,9 @@ async function browserState() {
 setTimeout(browserState); setInterval(browserState, 30000);
 // 실제로 답하는 모델: 내 키가 있으면 EXAONE, 없으면 브리지 설정(.env 의 LOCAL_MODEL)
 // claude-opus-5-6 → Claude Opus 5.6
+/** 답의 제목에 모델 이름을 붙인다 */
+const nameIt = (msg, who, model) => { if (msg.isConnected) msg.firstChild.firstChild.textContent = model ? `${who} · ${model}` : who; };
+const ourName = (id) => id && id.split("+").map((m) => m === "k-exaone" ? "K-EXAONE" : m === "code" ? "코드 실행" : modelName(m)).join(" + ");
 const modelName = (id) => id.split("+").map((m) => m === "k-exaone" ? "모두의 쥐피티 (K-EXAONE)" : m === "chatgpt" ? "ChatGPT (내 계정)" : m === "code" ? "코드 실행 (모두의 쥐피티 없이)" : m.replace(/^claude-?(\w*)-?(\d+)?-?(\d{1,2})?(-.*)?$/, (_, n, a, b) => ["Claude", n && n[0].toUpperCase() + n.slice(1), a && (b ? `${a}.${b}` : a)].filter(Boolean).join(" "))).join(" + ");
 async function showModel() {
   const j = await fetch(`${BRIDGE}/settings${myKey() ? "?mykey=1" : ""}`).then((r) => r.json()).catch(() => null);
@@ -1925,7 +1940,7 @@ async function ask(choice, auto, passport, extra) {
     if (r.ok && (j.call?.length || j.call_allow)) showCalls(answer, j.call, j.call_allow, v);
     if (r.ok && j.sms) showSms(answer, j.sms);
     if (j.need_chrome && !LOCAL) showPair(choice ? null : v);
-    if (j.model === "chatgpt" && pending.isConnected) pending.firstChild.firstChild.textContent = "ChatGPT 응답";
+    if (j.model === "chatgpt") { nameIt(pending, "ChatGPT 응답"); gptCall("used").then((x) => nameIt(pending, "ChatGPT 응답", x.model)).catch(() => {}); } else nameIt(pending, "모두의 AI에서 응답", ourName(j.model));
     if (j.model) $("model").textContent = modelName(j.model);
     if (j.skill_title) { app = j.skill_title; $("infoTitle").textContent = `${app}에 필요한 정보`; }
     if (r.ok) showPassport(!!(j.want_selfie || j.want_passport), j.want_selfie ? "selfie" : "passport");
@@ -1970,25 +1985,34 @@ $("ask").onclick = () => ask();
 // ChatGPT: 모쥐 안의 Codex 에게 시켜 두고 끝날 때까지 물어본다
 const gptCall = (op, body = {}) => postJson(`/chatgpt/${op}`, { client: CLIENT, ...body });
 let gptThread = null;
-async function gptState() { const s = await gptCall("state").catch(() => null); $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "모두의 AI 와 내 ChatGPT 계정이 함께 답합니다" : "질문하면 로그인을 안내합니다"; $("gptOut").hidden = !s?.login; }
-$("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; $("gptOut").disabled = false; gptState(); gptBook(); };
+/** 모쥐 안의 Codex 를 미리 켠다. 켜는 데 답보다 오래 걸려, 모쥐 가 켜지는 대로 해 둔다. ChatGPT 를 쓰는 사람에게만 한다 */
+async function gptWarm() {
+  clearTimeout(gptWarm.t); const s = await gptCall("state", { warm: true }).catch(() => null);
+  if (!s?.here && s?.login !== false) gptWarm.t = setTimeout(gptWarm, 3000);   // 모쥐 가 아직 켜지는 중
+  return s;
+}
+if (LOCAL && localStorage.getItem("gpt-used")) gptWarm();
+async function gptState() { const s = await gptWarm(); if (s?.login) localStorage.setItem("gpt-used", "1");
+  $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "" : "질문하면 로그인을 안내합니다"; $("gptTools").hidden = mode !== "gpt" || !!s?.login; $("gptOut").hidden = !s?.login; }
+$("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; localStorage.removeItem("gpt-used"); $("gptOut").disabled = false; gptState(); gptBook(); };
 /** ChatGPT 를 켜 두었을 때 같은 질문에 모두의 AI 도 답한다. 답은 ChatGPT 의 답 위에 따로 보인다. 여기서 난 오류는 ChatGPT 의 답을 막지 않는다 */
 async function askOurs(v, below, orStop, sig, setLive) {
   const box = addMsg("모두의 AI에서 응답", ""), out = box.lastChild, view = thinkView(box), body = { message: v, mode: "general", place, client: CLIENT, exaoneKey: myKey(), search: webOn, canSearch: true, quick: true, ours: true };   // quick: 대화만 한다. 스킬이 필요한 말이면 시작하지 않고 need_vm 이 온다
-  below.before(box); setLive(view);
+  box.classList.add("duo", "ours"); below.classList.add("duo"); below.before(box); setLive(view);
   try {
     let r = { ok: true }, j;
     try { r = await orStop(callBridge("/chat", body, sig)); j = await orStop(r.json()); } catch (e) { if (sig.aborted) throw e; r = { ok: true }; j = await orStop(heldAnswer(sig)); if (!j) throw e; }   // 연결만 끊겼으면 이어서 기다린다
     if (r.ok && j.need_vm) { out.textContent = "스킬을 쓰는 말입니다. ChatGPT 를 끄고 다시 보내면 모두의 AI 가 실행합니다."; return; }
-    showText(out, j.text ?? j.error ?? "(빈 응답)"); if (r.ok && j.sources?.length) showSources(out, j.sources);
-    if (!$("gptBox")) $("chat").scrollTop += box.getBoundingClientRect().top - $("chat").getBoundingClientRect().top;
+    nameIt(box, "모두의 AI에서 응답", ourName(j.model)); showText(out, j.text ?? j.error ?? "(빈 응답)"); if (r.ok && j.sources?.length) showSources(out, j.sources);
+    if (!$("gptBox")) showTop(box);
   } catch (e) { out.textContent = sig.aborted ? "멈췄습니다." : `오류: ${e.message}`; }
   finally { setLive(null); foldable(out); if (!sig.aborted) await pullSteps(view); view.finish(); }
 }
 /** 이번 답이 쓴 토큰. 모쥐 안의 기록을 읽느라 몇 초 걸려, 답을 먼저 보여 주고 뒤에서 센다 */
-async function gptTokens(view) {
+async function gptTokens(view, msg) {
   const j = await gptCall("used").catch(() => null); if (!j) return;
-  if (j.used) { view.tokens(j.used.output); $("tok").textContent = ` · 응답 토큰 ${j.used.output.toLocaleString()} (질문 ${j.used.input.toLocaleString()})`; }
+  if (j.used?.model) nameIt(msg, "ChatGPT 응답", j.used.model);   // 기록에 적힌, 실제로 답한 모델
+  if (j.used?.output != null) { view.tokens(j.used.output); $("tok").textContent = ` · 응답 토큰 ${j.used.output.toLocaleString()} (질문 ${j.used.input.toLocaleString()})`; }
   setToday(j.today); if (LITE && j.today != null && idle) showToday(todayTokens); showTotal();
 }
 const GPT_QUIET = 600000;   // 아무 소식이 없을 때 기다리는 시간. 느린 휴대폰은 짧은 답도 몇 분 걸리므로 짧게 잡으면 오던 답을 끊는다
@@ -1998,6 +2022,7 @@ async function askGpt(v, answer, view, tell, orStop, sig, web = {}) {
   $("tok").textContent = ""; tell("ChatGPT 에 묻는 중…");
   const r = await orStop(gptCall("ask", { text: web.ask ?? v, question: v, thread: gptThread }));
   if (r.need_login) { answer.parentElement.firstChild.firstChild.textContent = "안내"; answer.textContent = "ChatGPT 로그인이 필요합니다."; showGptLogin(v); return; }
+  nameIt(answer.parentElement, "ChatGPT 응답", r.model);
   let seen = 0, j = null, lost = 0, was = "", moved = Date.now();
   sig.addEventListener("abort", () => gptCall("stop").catch(() => {}), { once: true });
   for (;; await orStop(new Promise((f) => setTimeout(f, 800)))) {
@@ -2012,7 +2037,7 @@ async function askGpt(v, answer, view, tell, orStop, sig, web = {}) {
   }
   if (gptThread && /no rollout found|thread\/resume failed/i.test(j.error ?? "")) { gptThread = null; tell("모쥐 가 새로 켜져 앞 대화를 잊었습니다. 새 대화로 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, web); }
   if (/model is not supported/i.test(j.error ?? "")) { const { model: m, why } = await orStop(gptCall("model", { error: j.error }).catch(() => ({}))); if (why) j.error = why; if (m) { tell(`이 계정에서 쓸 수 있는 모델(${m})로 바꿔 다시 묻는 중…`); return askGpt(v, answer, view, tell, orStop, sig, web); } }
-  gptThread = j.thread ?? gptThread; gptTokens(view);
+  gptThread = j.thread ?? gptThread; if (j.text) gptTokens(view, answer.parentElement);
   showText(answer, j.error ? `${j.text ? `${j.text}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text || "(빈 응답)");
   if (web.refs?.length && j.text && !j.error) { const used = new Set([...j.text.matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)].flatMap((m) => m[1].split(",").map(Number))), all = web.refs.map((r, i) => ({ n: i + 1, ...r })), hit = all.filter((r) => used.has(r.n)); showSources(answer, hit.length ? hit : all.slice(0, 3)); }
   if (/log(ged)? ?in|unauthorized|401|sign in|refresh token/i.test(j.error ?? "")) showGptLogin(v, true);

@@ -13,6 +13,7 @@ import { appendFile, readFile, writeFile, mkdir, stat, readdir, rename, rm } fro
 import { pipeline } from "node:stream/promises";
 import { vmHealth, vmWhy } from "./vm-why.mjs";
 import { leanCommand, gptPrompt, gptQuery } from "./gpt-web.mjs";
+import { codexFast, keepCommand } from "./codex-fast.mjs";
 import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { parseEnv } from "../../phone/node18.mjs";
@@ -260,16 +261,17 @@ const inVm = (sid) => places.get(sid) ?? false;
 const localVm = (id) => netQ.list().some((v) => v.where === "local" && v.id === id);
 /** 이 화면이 쓸 모쥐. 탭에 모쥐 가 없으면 앱이 따로 돌리는 모쥐(app/node/modug.mjs)를 쓴다 */
 const myVm = (id) => localVm(id) ? id : process.env.MODU_G === "1" && localVm("modu-g") ? "modu-g" : false;
-const vmFetch = (vm) => vmFetcher((spec) => netQ.request({ ...spec, vm: typeof vm !== "string" ? null : vm.includes("/") ? vm : `local/${vm}` }))(4096);
+const vmFetch = (vm, port = 4096) => vmFetcher((spec) => netQ.request({ ...spec, vm: typeof vm !== "string" ? null : vm.includes("/") ? vm : `local/${vm}` }))(port);
 // 다른 기기에서 연 VM 은 "주소/client" 로 적는다. 이 PC 의 VM 이나 접속하지 않은 VM 이면 null
 const isFar = (vm) => typeof vm === "string" && vm.includes("/");
 const cidOf = (c) => String(c ?? "");
 /** 모쥐 안의 Codex 설정(쓰지 않는 기능 끄기, 모델)을 적는다. 터미널에 적으면 한가한 모쥐 가 30초 가까이 읽지 않을 때가 있어, 안의 서버에게 바로 시킨다. 안 되면 false */
-async function leanCodex(vm, model) {
+const leanCodex = (vm, model) => runIn(vm, leanCommand(model));
+async function runIn(vm, command) {
   const v = vm ?? true; let id = null;
   try {
-    id = (await serveAt(v, "POST", "/api/pty", { command: "/bin/sh", args: ["-c", leanCommand(model)], title: "codex" }, 20000)).data.id;
-    for (let n = 0; n < 60; n++) { const p = await serveAt(v, "GET", `/api/pty/${id}`, undefined, 20000).catch(() => null); if (p?.data?.status !== "running") return true; await new Promise((f) => setTimeout(f, 250)); }
+    id = (await serveAt(v, "POST", "/api/pty", { command: "/bin/sh", args: ["-c", command], title: "codex" }, 20000)).data.id;
+    for (const end = Date.now() + 40000; Date.now() < end;) { const p = await serveAt(v, "GET", `/api/pty/${id}`, undefined, 20000).catch(() => null); if (p?.data?.status !== "running") return true; await new Promise((f) => setTimeout(f, 250)); }
     return false;
   } catch (e) { console.error("Codex 설정을 적지 못했습니다:", e.message); return false; }
   finally { if (id) serveAt(v, "DELETE", `/api/pty/${id}`, undefined, 20000).catch(() => {}); }
@@ -286,7 +288,9 @@ const gptUsed = makeGptUsed({ fetchVm: (vm) => vmFetch(vm), write: async ({ inpu
   await mkdir(dirname(DECISIONS), { recursive: true });
   await appendFile(DECISIONS, JSON.stringify({ at: new Date().toISOString(), route: "chatgpt", status: 200, model: "chatgpt", usage: { prompt_tokens: input, completion_tokens: output } }) + "\n");
 } });
-const gpt = chatgpt({ prepare: leanCodex, onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: async (vm, op, body) => { const r = await vmFetch(vm)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms: 60000 }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; } });
+const codexOp = (port, ms) => async (vm, op, body) => { const r = await vmFetch(vm, port)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; };
+const fastGpt = codexFast({ slow: codexOp(4096, 60000), fast: codexOp(4099, 30000), config: leanCodex, start: async (vm) => { if (!await runIn(vm, `${leanCommand(null)}; ${keepCommand()}`)) throw new Error("도우미를 넣지 못했습니다"); } });
+const gpt = chatgpt({ prepare: fastGpt.prepare, onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: fastGpt.call });
 const samePass = (v) => { const a = Buffer.from(String(v ?? "")), b = Buffer.from(GPT_PASS); return a.length === b.length && timingSafeEqual(a, b); };
 const GPT_PASS = randomBytes(24).toString("hex"), forGpt = (model) => model === "chatgpt" ? { pass: GPT_PASS } : {};   // 라우터가 이 값을 보여야 /chatgpt/step 을 쓴다. 브리지를 켤 때마다 바뀐다
 const pcRouter = (path, o) => fetch(ROUTER + path, o);
@@ -1233,7 +1237,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/book-version" && req.method === "GET") return send(res, 200, await bookVersion() ?? {});
     if (url.pathname === "/settings" && req.method === "GET") {
       const j = await localSettings(), mine = !!await storedKey(req), pick = await modelFor(req, mine || url.searchParams.get("mykey") === "1");
-      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", chatgpt: isLocal(req) && !IN_GUEST ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
+      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", chatgpt: isLocal(req) && !IN_GUEST ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, duoView: j.duoView === "together" ? "together" : "detail", videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
     }
     // 라우터만 부른다: 스킬을 ChatGPT 로 돌릴 때의 한 단계. 브라우저의 요청(Origin 있음)과 값이 다른 요청은 받지 않는다
     if (url.pathname === "/chatgpt/step" && req.method === "POST") {
@@ -1249,7 +1253,7 @@ createServer(async (req, res) => {
       if (!vm && op === "state") return send(res, 200, { here: null, login: await gpt.has() });
       if (!vm) return send(res, 409, { error: NO_VM });
       if (op === "ask") tokens.delete(String(j.client ?? ""));   // 앞 답의 숫자가 남지 않게 한다
-      if (op === "used") return send(res, 200, { used: await gptUsed.of(String(j.client ?? "")), today: isLocal(req) ? await usedToday() : null });
+      if (op === "used") return send(res, 200, { used: await gptUsed.of(String(j.client ?? "")), model: gpt.model(), today: isLocal(req) ? await usedToday() : null });
       if (op === "ask" && /전화|문자/.test(String(j.question ?? j.text ?? ""))) j.text += `\n\n[앱 안내: 전화와 문자는 이 앱이 연다. 사용자가 전화나 문자를 부탁했으면 못 한다고만 하지 말고 "엄마한테 전화해줘", "엄마한테 늦는다고 문자 보내줘"처럼 받는 사람을 넣어 다시 말하면 된다고 짧게 알려라. 그런 부탁이 아니면 이 안내는 말하지 마라.]`;
       try { return send(res, 200, await gpt(vm, op, j)); } catch (e) { return send(res, 502, { error: e.message }); }
     }
@@ -1352,6 +1356,13 @@ createServer(async (req, res) => {
         const { share: _, shareVideo: __, shareErrors: ___, ...rest } = await localSettings(); await writeFile(join(UI, "local.json"), JSON.stringify(mode === "ask" ? rest : { ...rest, share: mode, ...(mode === "auto" && { shareVideo: true, shareErrors: true }) }, null, 2) + "\n", "utf8"); if (mode !== "auto") await share.flush(); return send(res, 200, { share: mode });
       }
       try { return send(res, 200, await share.choose(String(client ?? ""), String(id ?? ""), choice, video === true)); } catch (e) { return send(res, 409, { error: e.message }); }
+    }
+    // ChatGPT 와 모두의 AI 의 두 답을 보는 방법: detail = 상세보기(위아래, 과정과 출처까지), together = 같이보기(나란히, 답만)
+    if (url.pathname === "/settings/duo-view" && req.method === "POST") {
+      if (!fromOurPage(req)) return send(res, 403, { error: "이 기기에서만 바꿀 수 있습니다" });
+      const { view } = await readJson(req); if (!["detail", "together"].includes(view)) return send(res, 400, { error: "모르는 보기 방법" });
+      await writeFile(join(UI, "local.json"), JSON.stringify({ ...await localSettings(), duoView: view }, null, 2) + "\n", "utf8");
+      return send(res, 200, { view });
     }
     if (url.pathname === "/settings/manual" && req.method === "POST") {
       if (!fromOurPage(req)) return send(res, 403, { error: "이 PC 에서만 바꿀 수 있습니다" });

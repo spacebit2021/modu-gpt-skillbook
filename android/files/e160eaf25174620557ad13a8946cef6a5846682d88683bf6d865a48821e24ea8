@@ -1,0 +1,35 @@
+// 모쥐 안의 Codex 를 켜 둔 채 쓰는 도우미(codex-keep.mjs)를 넣고, 질문을 그쪽으로 보낸다. 넣지 못하면 전처럼 중계(vm-relay.mjs)로 묻는다
+import { readFileSync } from "node:fs";
+
+const KEEP = readFileSync(new URL("./codex-keep.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n"), AGAIN = 600000;
+/** 모쥐 안에서 도우미를 켜는 명령. 이미 켜져 있으면 그대로 쓴다 */
+export const keepCommand = () => `D=~/.modu-relay; mkdir -p $D; if ! curl -s -m 5 http://127.0.0.1:4099/codex/state | grep -q '"here"'; then printf %s ${Buffer.from(KEEP).toString("base64")} | base64 -d > $D/keep.mjs && { $(command -v setsid) nohup node $D/keep.mjs > $D/keep.log 2>&1 < /dev/null & sleep 1; }; fi`;
+/** slow(vm, op, body): 중계. fast(vm, op, body): 도우미. start(vm): 도우미를 넣는다. config(vm, model): 중계로 물을 때 쓸 Codex 설정을 적는다 */
+export function codexFast({ slow, fast, start, config, waitMs = 40000, every = 300, now = Date.now }) {
+  const vms = new Map(), of = (vm) => { const k = String(vm); if (!vms.has(k)) vms.set(k, { up: false, busy: false, login: false, lost: 0, model: null, bad: -Infinity }); return vms.get(k); };
+  const reset = (vm, w) => w.up ? fast(vm, "reset").catch(() => { w.up = false; }) : null;
+  /** 질문 앞에 부른다. 도우미가 켜져 있게 하고 쓸 모델을 정한다 */
+  async function prepare(vm, model) {
+    const w = of(vm); w.model = model;
+    if (!w.up && now() - w.bad > AGAIN) {
+      try {
+        await start(vm); const end = now() + waitMs;
+        for (;;) { try { await fast(vm, "warm", { model }); break; } catch (e) { if (now() > end) throw e; } await new Promise((f) => setTimeout(f, every)); }
+        w.up = true; w.lost = 0;
+      } catch (e) { w.bad = now(); console.error("Codex 를 켜 두지 못해 질문마다 새로 켭니다:", e.message); }
+    }
+    return w.up || config(vm, model);
+  }
+  async function call(vm, op, body) {
+    const w = of(vm);
+    if (op === "login" || op === "logout" || (op === "auth" && body)) { w.login = op === "login"; w.busy = false; const r = await slow(vm, op, body); await reset(vm, w); return r; }
+    if (op === "cancel" || op === "auth") return slow(vm, op, body);
+    if (w.up && op === "ask") { const r = await fast(vm, op, { ...body, model: w.model }); w.busy = true; return r; }
+    if (w.up && !w.login) {
+      try { const s = await fast(vm, op, body); w.lost = 0; if (s.job?.done !== false) w.busy = false; return s; }
+      catch (e) { if (w.busy && ++w.lost < 5) throw e; w.up = w.busy = false; }   // 답하는 중이면 잠깐 바쁜 것일 수 있다. 아니면 모쥐 가 새로 켜진 것이다
+    }
+    const s = await slow(vm, op, body); if (w.login && s.login && !s.waiting) w.login = false; return s;
+  }
+  return { call, prepare };
+}
