@@ -2005,4 +2005,4 @@ createServer(async (req, res) => {
     if (!res.headersSent) send(res, 500, { error: String(e?.message ?? e) });
     else res.end();
   }
-}).listen(8790, process.env.WCPU_LISTEN_HOST || "127.0.0.1", () => console.log("WCPU UI: http://127.0.0.1:8790/"));
+}).listen(8790, process.env.WCPU_LISTEN_HOST || "127.0.0.1", () => { if (!process.env.MODU_SITE) console.log("WCPU UI: http://127.0.0.1:8790/"); });   // 앱에서는 사용자가 보는 기록에 남으므로 적지 않는다

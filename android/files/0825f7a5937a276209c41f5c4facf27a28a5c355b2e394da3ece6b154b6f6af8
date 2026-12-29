@@ -116,7 +116,7 @@ function relay(ws, req) {
   credit(0);
 }
 
-if (!LISTEN.includes("0.0.0.0")) server.listen(PORT, "127.0.0.1", () => console.log(`serving http://127.0.0.1:${PORT}/`));
+if (!LISTEN.includes("0.0.0.0")) server.listen(PORT, "127.0.0.1", () => { if (!process.env.MODU_SITE) console.log(`serving http://127.0.0.1:${PORT}/`); });
 const lan = LISTEN.includes("0.0.0.0") ? ["0.0.0.0"] : LISTEN.filter((h) => !isLoopback(h));
 if (lan.length) {
   const ips = lan.flatMap(hostIps);
