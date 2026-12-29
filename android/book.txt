@@ -1,6 +1,6 @@
-tkuOwSOit5w8I+asfftaP6zOLHXNkppiRH+WwnZ5bu46dHKLiBB4YK6Q41Qapd+0QZrHSuPpat83zP9smPlVCQ==
+DLcVLhfjdl1N7Z7EkHuNqbX3siPRaLFpqsUW+uGcn501CcWNq+T8KVypPQoYyifCVaDTv+BfhtZk7yc2quchDQ==
 modu-book 1
-17 6
+18 6
 37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570 3 boot-wcpu/shared-skills/index.json
 e88890cf57abedc271bb089fbbd4b7fb51408c7c6c230b0cb44444b2ae2e6bd6 3124 boot-wcpu/skillbook/build.mjs
 da03933b7d2420dfdaa2e5d6893765519d8a3dc226c96a72ad9c1e6804da9470 2631 boot-wcpu/skillbook/esta/index.html
@@ -110,7 +110,7 @@ cc1d75e717a3ddccad0fad9fbd63117e0295813fb23e695f0d0c861986d533cf 7098 boot-wcpu/
 e6ee21d9ae738d18cab9a5440e458790c427d08b81c22133edde9c7fc2718f38 2994 boot-wcpu/vm-tasks/esta/tests.json
 a499cd7ac81fdd6b15549139a9081fbae72eb65bdf7ec5e7acd5b5aa982c70f4 868 boot-wcpu/vm-tasks/run.sh
 48d0122fd07683d2929907bbd9871bd8e9a96686d9c3ab1d1c0bc1bd247d2207 1493 boot-wcpu/web/bold.mjs
-de9a715799e44b2fc9a3b98bfe5f5da02111e95aff30174e98038e6666bfb679 200883 boot-wcpu/web/index.html
+102487865a8c0e1da7b6fac0ec18b7ec6761f648d359d9ae084e4729b42c8ead 201286 boot-wcpu/web/index.html
 468458dc3cacfd8ed252b38bbbcd50f3adc937fc2f917c8f4f20aa279396ce5b 2122 boot-wcpu/web/mic.mjs
 0825f7a5937a276209c41f5c4facf27a28a5c355b2e394da3ece6b154b6f6af8 11206 boot-wcpu/web/serve.mjs
 ce3358bdd3fbe2449e6985da155c3e6b895b5e7577f7b6144dbe8eebc4354f12 42314 boot-wcpu/web/sheet.html

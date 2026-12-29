@@ -82,6 +82,7 @@ function keep() {
   .dlLogo { display: none; }   /* 준비 창: 평소에는 로고와 막대만, 이상이 있으면(calm 을 뗀다) 자세한 내용을 보여 준다 */
   #dlDlg.calm { background: #223344; color: #fff; border: 0; outline: 0; width: min(280px, 80vw) !important; } #dlDlg.calm::backdrop { background: #223344; } #dlDlg.calm > * { display: none; }
   #dlDlg.calm > .dlLogo { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 8px; } .dlLogo b { font-size: 22px; } .dlLogo progress { width: 100%; accent-color: #99ffdd; }
+  body.phone :is([data-mode=skill], [data-mode=vm], #skillTools, #vmTools, #termSec, .vmres + .more) { display: none !important; }   /* 휴대폰에서는 localhost 로 열어도 SKILL 과 모쥐 창을 보이지 않는다 */
   body.lite .fullOnly, body.lite [data-mode=skill], body.lite [data-mode=vm], body.lite #skillTools, body.lite #vmTools, body.lite #place, body.lite #dlTotal, body.lite #detail, body.lite [data-mode=general], body.lite #tok { display: none; }   /* 127.0.0.1 로 열면 대화만 */
   #termKeys { display: none; }   /* 휴대폰 키보드에 없는 키 */
   section h2 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid #eee; }
@@ -337,6 +338,7 @@ const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);   //
 // 웹은 주소로 나눈다: localhost 는 모든 기능, 127.0.0.1 은 대화만(SKILL 없음, ChatGPT 는 진행 로그 옆 단추로). 앱(MODU_APP)은 127.0.0.1 이어도 모든 기능을 쓴다
 const LITE = location.hostname === "127.0.0.1" && !window.MODU_APP;
 if (LITE) document.body.classList.add("lite");
+const PHONE = !!window.MODU_G || /Android|iPhone|iPad/.test(navigator.userAgent); if (PHONE) document.body.classList.add("phone");
 // 글씨 크기 (127.0.0.1 의 대화 화면). 처음부터 크게 보이고, 누를 때마다 바뀐다. 고른 크기는 이 브라우저에 남는다
 const FONTS = [["보통", 1.2], ["크게", 1.65], ["아주 크게", 2]];
 function setFont(i) {
@@ -910,7 +912,7 @@ $("skillbook").onclick = () => showBook($("book").hidden);
 // 질문 아래 메뉴: 일반(대화만), SKILL(스킬북 패널), VM(터미널)
 let mode = "general";   // 질문 아래 메뉴: general | skill | vm
 function setMode(m) {
-  if (LITE && m !== "gpt") m = "general";
+  if ((LITE && m !== "gpt") || (PHONE && (m === "skill" || m === "vm"))) m = "general";
   mode = m;
   $("webOn").hidden = mode !== "general" && mode !== "gpt";
   $("gptGo").hidden = !LOCAL || (mode !== "general" && mode !== "gpt");   // 일반 대화에서만. 이 기기의 계정이라 다른 기기에서 연 화면에는 없다
