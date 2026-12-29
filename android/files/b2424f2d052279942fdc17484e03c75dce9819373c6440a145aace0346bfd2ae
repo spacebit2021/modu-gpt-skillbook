@@ -913,7 +913,7 @@ $("skillbook").onclick = () => showBook($("book").hidden);
 let mode = "general";   // 질문 아래 메뉴: general | skill | vm
 function setMode(m) {
   if ((LITE && m !== "gpt") || (PHONE && (m === "skill" || m === "vm"))) m = "general";
-  mode = m;
+  mode = m; if (LOCAL) { if (m === "gpt") localStorage.setItem("gpt-on", "1"); else localStorage.removeItem("gpt-on"); }   // 화면이 새로 열려도 켜 둔 채로 있게 한다
   $("webOn").hidden = mode !== "general" && mode !== "gpt";
   $("gptGo").hidden = !LOCAL || (mode !== "general" && mode !== "gpt");   // 일반 대화에서만. 이 기기의 계정이라 다른 기기에서 연 화면에는 없다
   $("gptGo").setAttribute("aria-pressed", String(mode === "gpt")); $("gptGo").textContent = mode === "gpt" ? "ChatGPT 켜짐" : "ChatGPT 연결";
@@ -1898,10 +1898,11 @@ async function ask(choice, auto, passport, extra) {
     // 새 일은 고른 실행 위치에서 한다. VM 이 준비되지 않으면 몰래 이 PC 로 넘기지 않고 까닭을 알린다. 하던 일의 다음 걸음은 시작한 곳에서 이어진다
     // 다른 기기의 SKILL 은 그 기기의 Chrome 에서 돌아야 해서 VM 을 기다리지 않는다
     if (byGpt) {   // 전화와 문자는 앱이 한다. 그 말이 아니면(pass) ChatGPT 에게 묻는다
-      const j = await orStop(callBridge("/chat", { message: v, mode: "gpt", client: CLIENT, search: webOn }, sig).then((r) => r.ok ? r.json() : { pass: true }).catch(() => ({ pass: true })));
+      const back = extra?.back; if (!back?.web) gptKeep({ wait: { v, at: asked } });
+      const j = back?.web ? { pass: true, ...back.web, back } : await orStop(callBridge("/chat", { message: v, mode: "gpt", client: CLIENT, search: webOn }, sig).then((r) => r.ok ? r.json() : { pass: true }).catch(() => ({ pass: true })));
       if (j.pass) {
         await pullSteps(view); live = null; duo = true;   // 여기까지는 ChatGPT 에 줄 글을 찾은 과정이다
-        const both = extra?.again ? null : askOurs(v, pending, orStop, sig, (x) => { live = x; });   // 로그인한 뒤 다시 묻는 것이면 모두의 AI 는 이미 답했다
+        const both = extra?.again && !(back && !back.web) ? null : askOurs(v, pending, orStop, sig, (x) => { live = x; });   // 로그인한 뒤 다시 묻는 것이면 모두의 AI 는 이미 답했다
         const [g] = await Promise.allSettled([askGpt(v, answer, view, tell, orStop, sig, j), both]); if (g.status === "rejected") throw g.reason; return;
       }
       pending.firstChild.firstChild.textContent = "안내"; showText(answer, j.text ?? ""); if (j.call?.length || j.call_allow) showCalls(answer, j.call, j.call_allow, v); if (j.sms) showSms(answer, j.sms); return;
@@ -1927,7 +1928,7 @@ async function ask(choice, auto, passport, extra) {
     const canSearch = LOCAL || (mode === "general" && guest.up && !!(await orStop(myChrome("/browser/mine").catch(() => null)))?.connected);
     const body = { message: v, mode: !choice && !auto ? mode : undefined, place, client: CLIENT, exaoneKey: myKey(), choice, passport, search: webOn, canSearch, ...extra };
     let r = { ok: true }, j;
-    if (extra?.resume) j = await orStop(heldAnswer(sig)) ?? { text: "답을 찾지 못했습니다. 다시 물어봐 주세요." };
+    if (extra?.resume) j = extra.held ?? await orStop(heldAnswer(sig)) ?? { text: "답을 찾지 못했습니다. 다시 물어봐 주세요." };
     else try { r = await orStop(callBridge("/chat", quick ? { ...body, quick } : body, sig)); j = await orStop(r.json()); }
     catch (e) { if (sig.aborted || !quick) throw e; r = { ok: true }; j = await orStop(heldAnswer(sig)); if (!j) throw e; }   // 연결만 끊겼으면 이어서 기다린다
     if (r.ok && j.need_vm) {
@@ -1976,7 +1977,7 @@ async function ask(choice, auto, passport, extra) {
     if (sig.aborted) { answer.textContent = "멈췄습니다. 다른 질문을 바로 보낼 수 있습니다."; await new Promise((r) => setTimeout(r, 1200)); }   // 브리지가 하던 실행을 끝낼 시간
     else answer.textContent = `오류: ${e.message}${e instanceof TypeError ? "  (모두의 쥐피티 UI 서버 127.0.0.1:8790 확인)" : ""}`;
   } finally {
-    clearInterval(timer); wait.remove();
+    clearInterval(timer); wait.remove(); if (byGpt) gptKeep({ thread: gptThread, wait: null });
     foldable(answer);
     if (live) await pullSteps(live);
     toSheet(got, v, asked, view);
@@ -1994,6 +1995,10 @@ $("ask").onclick = () => ask();
 // ChatGPT: 모쥐 안의 Codex 에게 시켜 두고 끝날 때까지 물어본다
 const gptCall = (op, body = {}) => postJson(`/chatgpt/${op}`, { client: CLIENT, ...body });
 let gptThread = null;
+// 이 탭의 ChatGPT 대화. 다른 탭이나 앱을 보는 사이 휴대폰이 화면을 닫아도 앞 대화와 받던 답을 잇는다. thread: 대화 번호, wait: 답을 기다리는 질문
+function gptKept() { try { return JSON.parse(sessionStorage.getItem("gpt")) ?? {}; } catch { return {}; } }
+function gptKeep(o) { try { sessionStorage.setItem("gpt", JSON.stringify({ ...gptKept(), ...o })); } catch { /* 자리가 없으면 잇지 못할 뿐이다 */ } }
+if (kept) gptThread = gptKept().thread ?? null; else sessionStorage.removeItem("gpt");
 /** 모쥐 안의 Codex 를 미리 켠다. 켜는 데 답보다 오래 걸려, 모쥐 가 켜지는 대로 해 둔다. ChatGPT 를 쓰는 사람에게만 한다 */
 async function gptWarm() {
   clearTimeout(gptWarm.t); const s = await gptCall("state", { warm: true }).catch(() => null);
@@ -2003,7 +2008,7 @@ async function gptWarm() {
 if (LOCAL && localStorage.getItem("gpt-used")) gptWarm();
 async function gptState() { const s = await gptWarm(); if (s?.login) localStorage.setItem("gpt-used", "1");
   $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "" : "질문하면 로그인을 안내합니다"; $("gptTools").hidden = mode !== "gpt" || !!s?.login; $("gptOut").hidden = !s?.login; }
-$("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; localStorage.removeItem("gpt-used"); $("gptOut").disabled = false; gptState(); gptBook(); };
+$("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; gptKeep({ thread: null, wait: null }); localStorage.removeItem("gpt-used"); $("gptOut").disabled = false; gptState(); gptBook(); };
 /** ChatGPT 를 켜 두었을 때 같은 질문에 모두의 AI 도 답한다. 답은 ChatGPT 의 답 위에 따로 보인다. 여기서 난 오류는 ChatGPT 의 답을 막지 않는다 */
 async function askOurs(v, below, orStop, sig, setLive) {
   const box = addMsg("모두의 AI에서 응답", ""), out = box.lastChild, view = thinkView(box), body = { message: v, mode: "general", place, client: CLIENT, exaoneKey: myKey(), search: webOn, canSearch: true, quick: true, ours: true };   // quick: 대화만 한다. 스킬이 필요한 말이면 시작하지 않고 need_vm 이 온다
@@ -2029,13 +2034,16 @@ const GPT_QUIET = 600000;   // 아무 소식이 없을 때 기다리는 시간. 
 async function askGpt(v, answer, view, tell, orStop, sig, web = {}) {
   const why = await orStop(readyVmSkill(tell)); if (why) { answer.textContent = why; return; }
   $("tok").textContent = ""; tell("ChatGPT 에 묻는 중…");
-  const r = await orStop(gptCall("ask", { text: web.ask ?? v, question: v, thread: gptThread }));
+  const { back, ...sent } = web, wait = { v, at: Date.now(), web: { ask: sent.ask, refs: sent.refs } }; if (!back?.r) gptKeep({ wait });
+  const r = back?.r ?? await orStop(gptCall("ask", { text: web.ask ?? v, question: v, thread: gptThread }));   // back: 화면이 닫히기 전에 물은 것. 다시 묻지 않고 그 답을 받는다
+  if (!back?.r && !r.need_login) gptKeep({ wait: { ...wait, r } });
   if (r.need_login) { answer.parentElement.firstChild.firstChild.textContent = "안내"; answer.textContent = "ChatGPT 로그인이 필요합니다."; showGptLogin(v); return; }
   nameIt(answer.parentElement, "ChatGPT 응답", r.model);
   let seen = 0, j = null, lost = 0, was = "", moved = Date.now();
   sig.addEventListener("abort", () => gptCall("stop").catch(() => {}), { once: true });
   for (;; await orStop(new Promise((f) => setTimeout(f, 800)))) {
     try { j = (await orStop(gptCall("state"))).job; lost = 0; } catch (e) { if (sig.aborted || ++lost > 20) throw e; continue; }
+    if (back?.r && (!j || j.id !== r.id)) { tell("모쥐 가 새로 켜져 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, sent); }
     if (!j || j.id !== r.id) { answer.textContent = "모쥐 가 새로 켜져 답을 받지 못했습니다. 다시 물어봐 주세요."; return; }
     for (; seen < j.steps.length; seen++) view.add({ t: Date.now(), kind: "tool", text: j.steps[seen] });
     if (j.text) tell(j.text);
@@ -2132,7 +2140,11 @@ if (wanted && Date.now() - wanted.t < 60000) runSkill(wanted.name);
 else if (!LITE) restoreLast(!!kept).catch((e) => kept && addMsg("안내", `마지막 창을 되살리지 못했습니다: ${e.message}`));
 $("msg").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ctrlKey) ask(); });
 // 답을 기다리다 화면이 새로 열렸으면 이어서 보여 준다
-if (LOCAL && kept) postJson("/chat/held", { client: CLIENT }).then((j) => { if (j.held && !$("ask").disabled) ask(undefined, j.held.message, undefined, { resume: true }); }).catch(() => {});
+if (LOCAL && localStorage.getItem("gpt-on")) setMode("gpt");
+const gptWait = kept ? gptKept().wait : null;
+if (LOCAL && kept) postJson("/chat/held", { client: CLIENT }).then((j) => { if (j.held && !$("ask").disabled) return ask(undefined, j.held.message, undefined, { resume: true, held: j.held.body ?? undefined }); }).catch(() => {}).then(() => { if (gptWait && mode === "gpt" && Date.now() - gptWait.at < 3600000 && !$("ask").disabled) ask(undefined, undefined, undefined, { again: gptWait.v, back: gptWait }); });
+// 돌아왔을 때 모쥐 가 새로 켜져 있으면 Codex 를 미리 켜 둔다
+document.addEventListener("visibilitychange", () => { if (!document.hidden && mode === "gpt" && !$("ask").disabled) gptState(); });
 </script>
 <dialog id="mirror" aria-labelledby="mirrorTitle">
   <div class="mirrorHead"><h2 id="mirrorTitle"></h2><button id="mirrorX" class="gray" type="button">✕ 대화창으로</button></div>
