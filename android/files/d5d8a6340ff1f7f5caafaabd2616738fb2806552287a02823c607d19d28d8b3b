@@ -1,0 +1,17 @@
+// 대화창의 ChatGPT 에게도 웹에서 찾은 글을 넣어 준다. 찾는 일은 "일반" 메뉴와 같은 websearch.mjs 가 한다
+import { NO_WEB, SYSTEM, answerPrompt, needsContext, noNeed, queryOf, refsOf, wantsSearch } from "./websearch.mjs";
+
+const WORK = /```|코드|프로그램|스크립트|파일|폴더|명령|만들어|고쳐|써\s*(줘|주)|번역|요약해/;   // 찾아도 도움이 되지 않는 일. 그래도 "최신", "검색해서" 같은 말이 있으면 찾는다
+/** 찾을 검색어. 찾지 않을 질문이면 null. "그거 얼마야?" 처럼 앞 대화를 알아야 하는 말은 ChatGPT 가 스스로 찾게 둔다 */
+export function gptQuery(text, always) {
+  const t = String(text ?? ""); if (NO_WEB.test(t) || t.length >= 500 || needsContext(t)) return null;
+  return wantsSearch(t) || (always === true && !noNeed(t) && !WORK.test(t)) ? queryOf(t) || null : null;
+}
+const RULES = SYSTEM.replace(/^너는 [^.]*\.\s*/, "");
+/** 찾은 글을 넣은 질문과, 답 아래에 보여 줄 자료. 찾은 것이 없으면 null: 질문만 그대로 보낸다 */
+export function gptPrompt({ question, query, found, now }) {
+  const refs = refsOf(found, query); if (!refs.length) return null;
+  return { ask: `${RULES} 명령을 실행하거나 파일을 만들지 말고 글로만 답해라.\n\n${answerPrompt({ question, query, refs, history: "(이 대화의 앞부분)", now })}`, refs: refs.map((r) => ({ title: r.title, url: r.url })) };
+}
+/** 휴대폰에서 쓰지 않는 Codex 의 기능을 끈다. 이미 설정이 있으면 건드리지 않는다. VM 은 켤 때마다 스냅샷으로 돌아가므로 새 대화마다 본다 */
+export const LEAN = `mkdir -p ~/.codex; [ -s ~/.codex/config.toml ] || printf '%s\\n' '[features]' 'plugins = false' 'remote_plugin = false' 'apps = false' > ~/.codex/config.toml`;

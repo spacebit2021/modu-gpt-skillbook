@@ -1,0 +1,43 @@
+// ChatGPT(모쥐 안의 Codex)가 쓴 토큰을 센다. 라우터를 거치지 않아 라우터 기록에는 없다.
+// 중계(vm-relay.mjs)를 고치면 스냅샷의 지문과 달라져 모쥐 가 켤 때마다 25초쯤 늦어진다. 그래서 Codex 가 남기는 대화 기록을 모쥐 안에서 읽는다
+import { setTimeout as zz } from "node:timers/promises";
+
+const ID = /^[0-9a-f-]{36}$/;
+const ROOT = "/home/user/.codex/sessions", TAIL = 262144;
+/** 기록이 있는 날짜 폴더. 대화 번호(UUID v7)의 앞부분이 만든 때다. 모쥐 의 시계는 세계 표준시다 */
+export const dayOf = (thread) => new Date(parseInt(thread.replaceAll("-", "").slice(0, 12), 16)).toISOString().slice(0, 10).replaceAll("-", "/");
+/** 기록에서 그 대화가 처음부터 쓴 수를 꺼낸다. 마지막에 적힌 것이 새것이다 */
+export function totalOf(text) {
+  text = /.*"total_token_usage":(\{[^}]*\})/s.exec(text)?.[1] ?? "";
+  const n = (k) => Number(new RegExp(`"${k}":(\\d+)`).exec(text)?.[1] ?? NaN), input = n("input_tokens"), output = n("output_tokens");
+  return Number.isFinite(input) && Number.isFinite(output) ? { input, output } : null;
+}
+/** fetchVm(vm): 그 모쥐 의 서버를 부르는 함수. write({ input, output }, client): 답 하나의 몫을 적는다 */
+export function makeGptUsed({ fetchVm, write, every = 1500, ms = 40000 }) {
+  const totals = new Map(), last = new Map(); let line = Promise.resolve();
+  // 파일 읽기 기능만 쓴다. 명령 실행 기능(/api/shell)은 Codex 가 두 번째로 끝난 뒤 멈추는 것을 보았다
+  const readOnce = async (vm, thread) => {
+    const get = async (path, headers) => { const r = await fetchVm(vm)(path, { headers, ms }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; }, day = dayOf(thread);
+    const { data } = await (await get(`/api/fs/list?path=${encodeURIComponent(`${ROOT}/${day}`)}`)).json();
+    const name = data.map((x) => x.path.split("/").at(-1)).find((n) => n.endsWith(`-${thread}.jsonl`)); if (!name) return null;
+    return totalOf(await (await get(`/api/fs/read/${day}/${name}?location%5Bdirectory%5D=${encodeURIComponent(ROOT)}`, { range: `bytes=-${TAIL}` })).text());
+  };
+  /** Codex 가 막 끝난 뒤에는 모쥐 가 30초쯤 느리다. 읽기만 하므로 다시 보내도 된다 */
+  const read = async (vm, thread) => { for (let n = 1; ; n++) try { return await readOnce(vm, thread); } catch (e) { if (n >= 3) throw e; await zz(every); } };
+  /** 답이 끝났다. again: 앞 대화를 이은 질문인가. Codex 의 수는 그 대화의 누적이라 앞의 수를 빼야 이번 몫이다 */
+  const count = async (vm, thread, again) => {
+    const now = await read(vm, thread); if (!now) return null;
+    const was = totals.get(thread); totals.set(thread, now);
+    if (!was) return again ? null : now;   // 브리지가 새로 켜져 앞의 수를 모른다. 두 번 세느니 이번은 세지 않는다
+    return now.input >= was.input && now.output >= was.output ? { input: now.input - was.input, output: now.output - was.output } : now;
+  };
+  return {
+    done(vm, { thread, again, client }) {
+      if (!ID.test(thread ?? "")) return;
+      const p = line = line.then(async () => { const u = await count(vm, thread, again); if (u && (u.input || u.output)) await write(u, client); return u; }).catch((e) => { console.error("ChatGPT 토큰을 세지 못함:", e.message); return null; });
+      if (client !== undefined) last.set(client, p);
+    },
+    /** 이 화면의 마지막 답이 쓴 수. 아직 세는 중이면 기다린다 */
+    of: (client) => last.get(client) ?? Promise.resolve(null),
+  };
+}

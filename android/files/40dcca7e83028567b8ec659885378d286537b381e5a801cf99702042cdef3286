@@ -1,0 +1,22 @@
+// 앱(휴대폰)의 모쥐 가 켜지지 못하는 까닭. 모쥐 는 다른 프로세스라 화면은 켜지는 중인지 켜지지 못하는지 모르고 계속 기다렸다
+import { readFile, readdir, statfs } from "node:fs/promises";
+export const NEED = 900 * 1048576;   // app/node/keepsnap.mjs 가 스냅샷을 풀기 전에 보는 빈 공간
+/** dir: 스냅샷 폴더. 스냅샷이 풀려 있지 않고, 푸는 중도 아니고, 풀 공간도 없으면 까닭을 돌려준다 */
+export async function vmWhy(dir, { free = async () => { const s = await statfs(dir); return s.bavail * s.bsize; } } = {}) {
+  try {
+    const names = await readdir(dir).catch((e) => { if (e.code === "ENOENT") return []; throw e; }); if (names.some((n) => /\.snap(\.part)?$/.test(n))) return null;
+    const left = await free(); if (left >= NEED) return null;
+    return `휴대폰의 저장 공간이 모자라 모쥐 를 켜지 못했습니다. 지금 ${Math.floor(left / 1048576)} MB 가 비어 있고 ${NEED / 1048576} MB 이상 필요합니다. 사진이나 쓰지 않는 앱을 지운 뒤 앱에서 '끄기' 를 누르고 다시 열어 주세요. 일반 질문은 그대로 쓸 수 있습니다.`;
+  } catch { return null; }
+}
+/** 앱의 모쥐 프로세스가 지금 어떤 대우를 받는지 한 줄로. Android 가 background 등급에 두면 느린 코어만 써서 몇 배 느리다. 볼 수 없으면 null */
+export async function vmHealth(root = "/proc") {
+  try {
+    for (const pid of (await readdir(root)).filter((n) => /^\d+$/.test(n))) {
+      const get = (f) => readFile(`${root}/${pid}/${f}`, "utf8").catch(() => ""), cmd = await get("cmdline"); if (!/:modug\0|modug\.mjs/.test(cmd)) continue;
+      const st = await get("status"), set = (await get("cpuset")).trim(), rss = /VmRSS:\s+(\d+)/.exec(st), cpus = /Cpus_allowed_list:\s+(\S+)/.exec(st);
+      return `모쥐 상태: 메모리 ${rss ? Math.round(rss[1] / 1024) : "?"} MB, CPU 코어 ${cpus?.[1] ?? "?"}, 등급 ${set || "?"}${/background/.test(set) ? " (느린 등급. 앱 0.4.17 부터 고침)" : ""}`;
+    }
+  } catch { /* 볼 수 없는 곳 */ }
+  return null;
+}

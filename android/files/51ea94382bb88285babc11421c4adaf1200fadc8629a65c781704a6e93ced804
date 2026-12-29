@@ -4,14 +4,16 @@ import { createHash } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 
 const OPS = new Set(["state", "login", "cancel", "logout", "ask", "stop"]), mark = (a) => createHash("sha256").update(a).digest("hex");
-/** call(vm, op, body): VM 의 /codex/op 을 부른다. file: 로그인 정보를 둘 파일 */
-export function chatgpt({ call, file, leftMs = 15000 }) {
+/** call(vm, op, body): VM 의 /codex/op 을 부른다. file: 로그인 정보를 둘 파일. onDone(vm, { thread, again, client }): 답 하나가 끝났다 (스킬이 물었으면 client 없음) */
+export function chatgpt({ call, file, leftMs = 15000, onDone = () => {} }) {
   const kept = () => readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
   const keep = async (a) => { await writeFile(`${file}.tmp`, a, { mode: 0o600 }); await rename(`${file}.tmp`, file); };
   let last = Promise.resolve();   // 한 번에 하나씩. 로그아웃과 보관이 겹치면 지운 것이 되살아난다
   const one = (f) => (last = last.catch(() => {}).then(f));
+  let asked = null;   // 아직 끝났다고 알리지 않은 질문. 화면은 끝난 답을 여러 번 물어볼 수 있어 한 번만 알린다
   /** VM 과 보관한 것을 맞춘다. Codex 가 토큰을 새로 받으면 VM 쪽이 새것이다 */
   async function sync(vm, s) {
+    if (asked && s.job?.done && s.job.id === asked.id) { const { client, again } = asked; asked = null; onDone(vm, { thread: s.job.thread, again, client }); }
     if (!s.here) return s; const a = await kept();
     if (!s.login) return a ? call(vm, "auth", { auth: a }) : s;
     if (!a || mark(a) !== s.mark) { const { auth } = await call(vm, "auth"); if (auth) await keep(auth); }
@@ -32,7 +34,7 @@ export function chatgpt({ call, file, leftMs = 15000 }) {
   const gpt = (vm, op, body = {}) => one(async () => {
     if (!OPS.has(op)) throw new Error("모르는 요청");
     if (op === "logout") { await rm(file, { force: true }); return call(vm, op); }
-    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; const q = { text: String(body.text ?? ""), thread: body.thread }; return body.client === undefined ? call(vm, "ask", q) : askChat(vm, String(body.client), q); }
+    if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; const q = { text: String(body.text ?? ""), thread: body.thread }; const client = body.client === undefined ? undefined : String(body.client), r = await (client === undefined ? call(vm, "ask", q) : askChat(vm, client, q)); asked = { id: r.id, client, again: !!q.thread }; return r; }
     if (op === "state" && chat && body.client === chat.client) chat.at = Date.now();
     return sync(vm, await call(vm, op));
   });

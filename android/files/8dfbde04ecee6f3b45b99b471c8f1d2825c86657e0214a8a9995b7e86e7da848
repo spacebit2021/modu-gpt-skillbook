@@ -9,8 +9,10 @@ import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { homedir, networkInterfaces } from "node:os";
-import { readFile, writeFile, mkdir, stat, readdir, rename, rm } from "node:fs/promises";
+import { appendFile, readFile, writeFile, mkdir, stat, readdir, rename, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
+import { vmHealth, vmWhy } from "./vm-why.mjs";
+import { LEAN, gptPrompt, gptQuery } from "./gpt-web.mjs";
 import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { parseEnv } from "../../phone/node18.mjs";
@@ -18,6 +20,7 @@ import { isLocal as onThisPc, makeCounter, scoreOnce } from "./counter.mjs";
 import { autoConfirm, chosenTerms, hintsOf, parseDialog, parseTerms, signature, toolsMissing } from "./dialog.mjs";
 import { choicesFromTodo, drawChoices, drawGuide, hintsFromTodo, pickCapture, saveShot, spotsAt, spotsOf } from "./capture.mjs";
 import { makeUsage } from "./usage.mjs";
+import { makeGptUsed } from "./gpt-used.mjs";
 import { readStream } from "./stream.mjs";
 import { HELLO, NAMES, unname } from "./callname.mjs";
 import { makeHolds } from "./hold.mjs";
@@ -75,6 +78,7 @@ const isLocal = (req) => IN_GUEST || onThisPc(req);
 const BOOT = fileURLToPath(new URL("..", import.meta.url));   // boot-wcpu
 const UI = fileURLToPath(new URL(".", import.meta.url));
 const PROJECT = join(BOOT, "..");
+const DECISIONS = join(PROJECT, "logs", "decisions.jsonl");   // 라우터의 기록
 const BROWSE = process.env.BROWSE_CLI ?? join(homedir(), ".local", "bin", "browse.exe");
 // 다른 기기의 VM 안에서 돌 때: 그 기기의 Chrome 이 붙는 릴레이도 이 VM 안에 있다 (guest-relay.mjs)
 const guestRelay = IN_GUEST ? makeGuestRelay({ browse: BROWSE, dir: join(homedir(), ".local", "share", "browse"), status: () => browseStatus() }) : null;
@@ -259,13 +263,22 @@ const myVm = (id) => localVm(id) ? id : process.env.MODU_G === "1" && localVm("m
 const vmFetch = (vm) => vmFetcher((spec) => netQ.request({ ...spec, vm: typeof vm !== "string" ? null : vm.includes("/") ? vm : `local/${vm}` }))(4096);
 // 다른 기기에서 연 VM 은 "주소/client" 로 적는다. 이 PC 의 VM 이나 접속하지 않은 VM 이면 null
 const isFar = (vm) => typeof vm === "string" && vm.includes("/");
+const LEAN_JOB = "codex-lean", cidOf = (c) => String(c ?? ""); let leanDone = () => {};
+/** 앱이 따로 돌리는 모쥐 의 Codex 에서 plugins 를 끈다. 오래 걸리거나 안 되면 그냥 묻는다 */
+const leanCodex = (vm) => vm !== "modu-g" ? null : new Promise((ok) => { const t = setTimeout(ok, 8000); leanDone = () => { clearTimeout(t); ok(); }; jobs.push({ from: LEAN_JOB, commands: [LEAN] }); jobCame(); });
 const farRuns = new Set();   // 다른 기기의 VM 에서 지금 답하는 세션. 관문은 이 세션의 모델 호출만 받는다
 function farVm(req, client) {
   if (!fromPage(req)) return null;
   const v = vmOf(req, client);
   return v.where !== "local" && netQ.list().some((x) => x.where === v.where && x.id === v.client) ? `${v.where}/${v.client}` : null;
 }
-const gpt = chatgpt({ file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: async (vm, op, body) => { const r = await vmFetch(vm)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms: 60000 }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; } });
+/** ChatGPT 의 답 하나가 쓴 토큰. 라우터를 거치지 않으므로 라우터와 같은 기록에 한 줄 적는다. 대화창이 물은 것이면 응답 토큰으로도 보여 준다 */
+const gptUsed = makeGptUsed({ fetchVm: (vm) => vmFetch(vm), write: async ({ input, output }, client) => {
+  if (client !== undefined) tokens.set(client, { done: output, running: 0 });
+  await mkdir(dirname(DECISIONS), { recursive: true });
+  await appendFile(DECISIONS, JSON.stringify({ at: new Date().toISOString(), route: "chatgpt", status: 200, model: "chatgpt", usage: { prompt_tokens: input, completion_tokens: output } }) + "\n");
+} });
+const gpt = chatgpt({ onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: async (vm, op, body) => { const r = await vmFetch(vm)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms: 60000 }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; } });
 const samePass = (v) => { const a = Buffer.from(String(v ?? "")), b = Buffer.from(GPT_PASS); return a.length === b.length && timingSafeEqual(a, b); };
 const GPT_PASS = randomBytes(24).toString("hex"), forGpt = (model) => model === "chatgpt" ? { pass: GPT_PASS } : {};   // 라우터가 이 값을 보여야 /chatgpt/step 을 쓴다. 브리지를 켤 때마다 바뀐다
 const pcRouter = (path, o) => fetch(ROUTER + path, o);
@@ -462,7 +475,7 @@ function saveEsta() {
 const counter = makeCounter(join(UI, "skill-counts.json"));   // 완료 횟수: 누구나 본다
 const runs = makeCounter(join(UI, "skill-runs.json"));         // 실행 횟수: 이 PC 에서만 본다
 const results = makeCounter(join(UI, "skill-results.json"));   // "스킬/모델/ok|fail" → 횟수
-const usage = makeUsage(join(PROJECT, "logs", "decisions.jsonl"));   // 전체 사용자의 토큰 합계: 이 PC 에서만 본다
+const usage = makeUsage(DECISIONS);   // 전체 사용자의 토큰 합계: 이 PC 에서만 본다
 /** 오늘 쓴 토큰. 지금 쓰고 있는 답은 어림한 수를 더한다 */
 const usedToday = async () => await usage.today() + [...tokens.values()].reduce((n, t) => n + (t.running || 0), 0);
 /** 답이 끝났다. 기록에 남지 않은 채 끊겼으면(lost) 그때까지 받은 만큼을 따로 적는다 */
@@ -1227,7 +1240,10 @@ createServer(async (req, res) => {
       if (!vm && op === "logout") { await gpt.forget(); return send(res, 200, { login: false }); }   // 모쥐 가 꺼져 있어도 이 기기에서 지운다
       if (!vm && op === "state") return send(res, 200, { here: null, login: await gpt.has() });
       if (!vm) return send(res, 409, { error: NO_VM });
-      if (op === "ask" && /전화|문자/.test(String(j.text ?? ""))) j.text += `\n\n[앱 안내: 전화와 문자는 이 앱이 연다. 사용자가 전화나 문자를 부탁했으면 못 한다고만 하지 말고 "엄마한테 전화해줘", "엄마한테 늦는다고 문자 보내줘"처럼 받는 사람을 넣어 다시 말하면 된다고 짧게 알려라. 그런 부탁이 아니면 이 안내는 말하지 마라.]`;
+      if (op === "ask") tokens.delete(String(j.client ?? ""));   // 앞 답의 숫자가 남지 않게 한다
+      if (op === "used") return send(res, 200, { used: await gptUsed.of(String(j.client ?? "")), today: isLocal(req) ? await usedToday() : null });
+      if (op === "ask" && !j.thread) await leanCodex(vm);
+      if (op === "ask" && /전화|문자/.test(String(j.question ?? j.text ?? ""))) j.text += `\n\n[앱 안내: 전화와 문자는 이 앱이 연다. 사용자가 전화나 문자를 부탁했으면 못 한다고만 하지 말고 "엄마한테 전화해줘", "엄마한테 늦는다고 문자 보내줘"처럼 받는 사람을 넣어 다시 말하면 된다고 짧게 알려라. 그런 부탁이 아니면 이 안내는 말하지 마라.]`;
       try { return send(res, 200, await gpt(vm, op, j)); } catch (e) { return send(res, 502, { error: e.message }); }
     }
     // 여권 사진: 이 PC 의 우리 화면에서만 받는다. 모델에는 보내지 않는다
@@ -1519,6 +1535,7 @@ createServer(async (req, res) => {
         const why = far ? await vmUp(far) : "이 화면의 모쥐 가 아직 연결되지 않았습니다.";
         return send(res, 200, why ? { up: false, why } : { up: true });
       }
+      const stuck = process.env.MODU_G === "1" && asked && !myVm(asked) ? await vmWhy(join(BOOT, "snapshots")) : null; if (stuck) return send(res, 200, { up: false, stuck: true, why: stuck });   // 기다려도 켜지지 않는다
       if (first && PLACE !== "pc" && myVm(asked)) return send(res, 200, await vmSame(myVm(asked), true));
       const why = PLACE === "pc" ? null : asked && !myVm(asked) ? "이 화면의 모쥐 가 아직 연결되지 않았습니다." : await vmUp(asked ? myVm(asked) : true);
       return send(res, 200, why ? { up: false, why } : { up: true });
@@ -1544,7 +1561,8 @@ createServer(async (req, res) => {
     // 앱의 모쥐 가 명령을 실행한 결과. 물어본 탭이 /vm/results 로 가져간다
     if (url.pathname === "/vm/ran" && req.method === "POST") {
       if (!fromPage(req) || !req.headers["x-modu-g"]) return send(res, 403, { error: "앱의 모쥐 만 보낼 수 있습니다" });
-      const { from, commands, text } = await readJson(req), t = cpuTab(from); t.ran.push({ commands, text: String(text ?? "") }); t.out = `${t.out}\n$ ${commands.join("\n$ ")}\n${String(text ?? "").replace(ANSI, "")}`.slice(-20000); return send(res, 200, { ok: true });
+      const { from, commands, text } = await readJson(req); if (from === LEAN_JOB) { leanDone(); return send(res, 200, { ok: true }); }
+      const t = cpuTab(from); t.ran.push({ commands, text: String(text ?? "") }); t.out = `${t.out}\n$ ${commands.join("\n$ ")}\n${String(text ?? "").replace(ANSI, "")}`.slice(-20000); return send(res, 200, { ok: true });
     }
     if (url.pathname === "/vm/results" && req.method === "POST") { if (!fromPage(req)) return send(res, 403, { error: "대화창에서만 볼 수 있습니다" }); return send(res, 200, { ran: cpuTab((await readJson(req)).client).ran.splice(0) }); }
     // 스냅샷: 입력 대기 지점의 상태 한 파일 (boot-wcpu/snapshots/unkernel.snap)
@@ -1620,7 +1638,15 @@ createServer(async (req, res) => {
           return send(res, 200, { ...out, sent: [], blocked: [], saved_to_vm: false });
         }
       }
-      if (chatMode === "gpt") return sendNow(res, 200, { pass: true });   // 전화도 문자도 아니다. 화면이 ChatGPT 에게 묻는다
+      if (chatMode === "gpt") {
+        const q = isLocal(req) && !IN_GUEST && !estaSessions.has(cidOf(client)) && await gpt.has() ? gptQuery(message, wantWeb) : null, step = (t) => liveLog(cidOf(client), "step", t); let p = null;   // ESTA 에 답하는 이름이나 여권 정보가 검색어로 나가면 안 된다
+        if (process.env.MODU_G === "1" && isLocal(req)) { const h = await vmHealth(); if (h) step(h); }   // 느릴 때 까닭을 "과정 보기" 에서 알 수 있게 한다
+        if (q) try {
+          step(`웹에서 찾는 중: "${q}"`); p = gptPrompt({ question: String(message), query: q, found: await search(q, { call: callBrowse, engines: enginesFor(String(message)), deep: /자세히|정리|비교|분석/.test(message), log: step, stop: () => res.destroyed }) });
+          step(p ? `찾은 글 ${p.refs.length}개를 ChatGPT 에 넣습니다` : "찾은 글이 없어 질문만 ChatGPT 에 보냅니다");
+        } catch (e) { step(`웹에서 찾지 못했습니다 (${String(e.message).slice(0, 80)}). 질문만 ChatGPT 에 보냅니다`); }
+        return res.destroyed ? undefined : sendNow(res, 200, { pass: true, ...p });
+      }   // 전화도 문자도 아니다. 화면이 ChatGPT 에게 묻는다
       // 대화창 팝업에서 고른 버튼. 우리가 보여 준 창의 버튼일 때만 그 버튼 한 번을 허락한다
       let shown = dialogs.get(String(client ?? ""));
       dialogs.delete(String(client ?? "")); lastViews.delete(String(client ?? ""));
