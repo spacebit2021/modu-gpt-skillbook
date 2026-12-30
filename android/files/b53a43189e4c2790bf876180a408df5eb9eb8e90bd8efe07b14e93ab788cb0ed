@@ -13,6 +13,9 @@ import { appendFile, readFile, writeFile, mkdir, stat, readdir, rename, rm } fro
 import { pipeline } from "node:stream/promises";
 import { vmHealth, vmWhy } from "./vm-why.mjs";
 import { leanCommand, gptPrompt, gptQuery } from "./gpt-web.mjs";
+import { shareFind } from "./share-find.mjs";
+import { makeTalk } from "./talk.mjs";
+import { makePickCount } from "./pick-count.mjs";
 import { codexFast, keepCommand } from "./codex-fast.mjs";
 import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -41,6 +44,7 @@ import { makeGuestRelay, makeRelayPool, relayTunnel } from "./guest-relay.mjs";
 import { bridgeScript, guestFiles, makeGuestRuns, tarGz } from "./guest-bridge.mjs";
 import { choosePlace, pcProgram, sidOf, stampOf, startProgram, startScript, vmFetcher } from "./vm-opencode.mjs";
 import { isPrivate } from "../web/lan.mjs";
+import { carryPrompt, join as joinText, readCarry } from "../web/sheet/carry.mjs";
 const netQ = createNetQueue();   // PC → VM 요청 대기열 (페이지가 가져가서 답한다)
 import { keepAlive } from "./keepalive.mjs";
 import { issueFor, runTests, samplesFor, samplesUsed } from "./vectors.mjs";
@@ -165,7 +169,7 @@ function runRecord(prompt, run) {
   return { t: new Date().toISOString(), prompt: prompt.slice(0, 4000), answer: run.text.slice(0, 8000), exit: run.code, tools: tools.slice(-30) };
 }
 // 최근 대화(호스트 메모리). 브리지를 재시작하면 비워지고, VM 기록 파일은 남는다.
-const history = [];
+const talk = makeTalk();
 // opencode 가 ESTA 작업 중 남긴 [스킬북 기록]을 skillbook/esta-log.md 에 덧붙인다 (개인정보 값 없음)
 // 답에서 [사용자 할 일] 블록을 떼어 팝업용 목록으로 만든다
 function takeTodo(text) {
@@ -233,10 +237,13 @@ async function estaPrompt(msg, twin = null) {
     "", "[규칙]", at(mock ? practiceRules(rules) : rules), "", "[모두의 쥐피티가 자주 하는 실수. 되풀이하지 마라]", mistakes(), "", "[허용 정책]", at(only(policy)), "", "[단계 파일]", at(steps), ...(twin ? ["", `[${twin.title} 스킬. 위 규칙과 다르면 위 규칙이 먼저다]`, twin.rulesText] : []), "", "[요청]", msg].join("\n");
 }
 // who 가 나눈 대화만 넣는다. 이 PC 의 대화가 다른 기기로 넘어가지 않게 한다
-function historyBlock(who) {
-  const mine = history.filter((h) => h.who === who);
-  if (!mine.length) return "(이전 대화 없음)";
-  return mine.slice(-3).map((h, i) => `[이전 ${i + 1}] 질문: ${h.prompt}\n답: ${h.answer.slice(0, 1500)}`).join("\n\n");
+const historyBlock = (who, now) => talk.block(who, now);
+/** 대화창이 ChatGPT 에게 한 질문. 답이 끝나거나 멈추면 앞 대화로 적어 둔다 */
+const askedAs = (q) => unname(String(q ?? "")) || String(q ?? "");   // 두 AI 의 답이 한 질문으로 묶이게, 부르는 말을 똑같이 뗀다
+const gptTalks = new Map();   // 화면(client) → { id, who, q, part }
+function noteGpt(client, job) {
+  const g = gptTalks.get(client); if (!g || !job?.done || job.id !== g.id) return; gptTalks.delete(client);
+  if (job.text) talk.add(g.who, g.q, { gpt: joinText(g.part, job.text), half: !!job.error });
 }
 
 // ---- opencode 서버(serve) 방식: 세션을 API 로 만들고, 권한 요청에 API 로 답한다 ----
@@ -293,8 +300,10 @@ const gptUsed = makeGptUsed({ fetchVm: (vm) => vmFetch(vm), write: async ({ inpu
   await appendFile(DECISIONS, JSON.stringify({ at: new Date().toISOString(), route: "chatgpt", status: 200, model: "chatgpt", usage: { prompt_tokens: input, completion_tokens: output } }) + "\n");
 } });
 const codexOp = (port, ms) => async (vm, op, body) => { const r = await vmFetch(vm, port)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; };
-const fastGpt = codexFast({ slow: codexOp(4096, 60000), fast: codexOp(4099, 30000), config: leanCodex, start: async (vm) => { if (!await runIn(vm, `${leanCommand(null)}; ${keepCommand()}`)) throw new Error("도우미를 넣지 못했습니다"); } });
+const fastGpt = codexFast({ slow: codexOp(4096, 60000), fast: codexOp(4099, 30000), config: leanCodex, start: (vm) => serveAt(vm ?? true, "POST", "/api/pty", { command: "/bin/sh", args: ["-c", keepCommand()], title: "codex" }, 60000) });
 const gpt = chatgpt({ prepare: fastGpt.prepare, onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: fastGpt.call });
+/** 로그인해 둔 기기면 모쥐 가 켜지는 대로 Codex 를 켜 둔다. 첫 질문이 기다리지 않는다 */
+const warmed = new Set(); async function warmGpt(vm) { if (IN_GUEST || warmed.has(vm) || !await gpt.has() || isChild(await ageNow())) return; warmed.add(vm); gpt(vm, "state", { warm: true }).catch(() => warmed.delete(vm)); }
 const samePass = (v) => { const a = Buffer.from(String(v ?? "")), b = Buffer.from(GPT_PASS); return a.length === b.length && timingSafeEqual(a, b); };
 const GPT_PASS = randomBytes(24).toString("hex"), forGpt = (model) => model === "chatgpt" ? { pass: GPT_PASS } : {};   // 라우터가 이 값을 보여야 /chatgpt/step 을 쓴다. 브리지를 켤 때마다 바뀐다
 const pcRouter = (path, o) => fetch(ROUTER + path, o);
@@ -515,6 +524,8 @@ await passports.sweep().catch((e) => console.error("남은 여권 사진 지우�
 for (const id of ["esta", ...skills.all().map((s) => s.id)]) manuals.build(id).catch((e) => console.error("설명서 만들기 실패:", id, e.message));
 await practice.view().catch((e) => console.error("연습 화면 목록 만들기 실패:", e.message));
 if (!IN_GUEST) await installShared({ from: join(BOOT, "shared-skills"), dir: USER_SKILLS, skills }).then((l) => l.length && console.log("스킬북에서 받은 스킬:", l.join(", "))).catch((e) => console.error("받은 스킬 설치 실패:", e.message));
+// 고른 AI 의 개수만 보낸다 (받는 곳: app/pick-count.gs). 주소(pick-url.txt)가 없으면 보내지 않고, 보내기를 끈 기기(share: never)에서도 보내지 않는다
+const pickUrl = () => IN_GUEST ? null : urlOf(join(UI, "pick-url.txt")), picks = makePickCount({ url: pickUrl, file: join(UI, "skill-picks.json"), ok: async () => (await localSettings()).share !== "never" }); picks.flush();
 share.flush().catch((e) => console.error("남은 스킬 보내기 실패:", e.message));
 await drawDrills().catch((e) => console.error("만든 스킬의 연습 사이트 만들기 실패:", e.message));
 await practice.serve(undefined, drillPages).catch((e) => console.error("연습 사이트를 켜지 못했습니다:", e.message));
@@ -992,23 +1003,38 @@ async function thinkInG(client, system, text, { key, model, res, ms = 90000 }) {
 }
 /** 웹에서 찾아 답한다. 생각은 모쥐 가 하고, 모쥐 를 쓸 수 없으면 도구가 없는 요청으로 만든다: 웹의 글이 VM 이나 브라우저를 움직이지 못한다.
  *  web: 다른 기기의 화면이 자기 Chrome 으로 찾아 온 결과. 없으면 이 브리지에 연결된 Chrome 으로 찾는다 */
-async function answerFromWeb(client, question, { query, web = null, who, key, model, res }) {
+async function answerFromWeb(client, question, { query, web = null, who, key, model, res, duo = false }) {
   const step = (t) => liveLog(client, "step", t);
-  if (!web) step(`웹에서 찾는 중: "${query}"`);
-  const found = web ?? await search(query, { call: callBrowse, engines: enginesFor(question), deep: /자세히|정리|요약|비교|분석/.test(question), log: step, stop: () => res.destroyed }), refs = refsOf(found, query);
+  const found = web ?? await findOnce(client, query, question, () => res.destroyed), refs = refsOf(found, query);
   if (res.destroyed) return null;
   if (!refs.length) return { text: "네이버와 구글에서 찾지 못했습니다. Chrome 의 browse 확장이 연결되어 있는지 확인하거나, 검색어를 바꿔 다시 물어봐 주세요.", sources: [], failed: true };
   step(`찾은 글 ${refs.length}개를 바탕으로 답을 쓰는 중`);
-  const ask = answerPrompt({ question, query, refs, history: historyBlock(who) }), text = await thinkInG(client, SEARCH_SYSTEM, ask, { key, model, res }) ?? (res.destroyed ? "" : (await askRouter(SEARCH_SYSTEM, ask, { key, model, ms: 120000, max: 16000, res, live: client })).trim());
+  const ask = answerPrompt({ question, query, refs, history: historyBlock(who, question) }), text = (duo ? null : await thinkInG(client, SEARCH_SYSTEM, ask, { key, model, res })) ??   // duo: ChatGPT 도 모쥐 에서 답한다. CPU 하나를 다투지 않게 바로 묻는다
+    (res.destroyed ? "" : (await askRouter(SEARCH_SYSTEM, ask, { key, model, ms: 120000, max: 16000, res, live: client })).trim());
   if (res.destroyed) return null;
   if (!text) throw new Error("답을 받지 못했습니다");
   return { text, sources: sourcesOf(text, refs) };
 }
 /** 앞 대화를 알아야 하는 물음이면 모델에게 검색어를 받는다 */
 async function searchWords(question, who, opt) {
-  if (!needsContext(question) || !history.some((h) => h.who === who)) return queryOf(question);
-  const t = await askRouter("사용자의 질문을 검색 엔진에 넣을 짧은 검색어 한 줄로 바꿔라. 앞 대화를 보고 '그 사람' 같은 말은 실제 이름으로 바꾼다. 전화번호, 이메일 같은 개인정보는 넣지 마라. 검색어만 적어라.", `오늘: ${today()}\n\n${historyBlock(who)}\n\n[질문] ${question.slice(0, 500)}`, opt).catch(() => "");
+  if (!needsContext(question) || !talk.has(who)) return queryOf(question);
+  const t = await askRouter("사용자의 질문을 검색 엔진에 넣을 짧은 검색어 한 줄로 바꿔라. 앞 대화를 보고 '그 사람' 같은 말은 실제 이름으로 바꾼다. 전화번호, 이메일 같은 개인정보는 넣지 마라. 검색어만 적어라.", `오늘: ${today()}\n\n${historyBlock(who, question)}\n\n[질문] ${question.slice(0, 500)}`, opt).catch(() => "");
   return scrub(t.trim().split("\n")[0].replace(/^["'`]|["'`]$/g, "")).slice(0, 120) || queryOf(question);
+}
+const finds = shareFind();   // 두 AI 가 함께 답할 때 검색은 한 번만 한다
+/** ChatGPT 에 줄 글을 웹에서 찾는다. 찾지 않을 질문이거나 못 찾았으면 null */
+async function findForGpt(req, cid, message, wantWeb, gone) {
+  const q = isLocal(req) && !IN_GUEST && !estaSessions.has(cid) && await gpt.has() ? gptQuery(message, wantWeb) : null, step = (t) => liveLog(cid, "step", t); let p = null;   // ESTA 에 답하는 이름이나 여권 정보가 검색어로 나가면 안 된다
+  if (process.env.MODU_G === "1" && isLocal(req)) { const h = await vmHealth(); if (h) step(h); }   // 느릴 때 까닭을 "과정 보기" 에서 알 수 있게 한다
+  if (q) try {
+    p = gptPrompt({ question: message, query: q, found: await findOnce(cid, q, message, gone) });
+    step(p ? `찾은 글 ${p.refs.length}개를 ChatGPT 에 넣습니다` : "찾은 글이 없어 질문만 ChatGPT 에 보냅니다");
+  } catch (e) { step(`웹에서 찾지 못했습니다 (${String(e.message).slice(0, 80)}). 질문만 ChatGPT 에 보냅니다`); }
+  return p;
+}
+function findOnce(cid, query, question, gone) {
+  const log = (t) => liveLog(cid, "step", t), deep = /자세히|정리|요약|비교|분석/.test(question);
+  return finds(JSON.stringify([cid, query, deep]), (stop) => { log(`웹에서 찾는 중: "${query}"`); return search(query, { call: callBrowse, engines: enginesFor(question), deep, log, stop }); }, gone);
 }
 const waitingWeb = new Map();   // 다른 기기: 화면이 검색해 오기를 기다리는 질문. 돌아온 답은 같은 명령이라 무료 횟수를 다시 쓰지 않는다
 // 질문 하나를 opencode 세션에 보내고 끝날 때까지 권한 요청에 답한다. res 가 끊기면 실행도 멈춘다.
@@ -1241,7 +1267,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/book-version" && req.method === "GET") return send(res, 200, await bookVersion() ?? {});
     if (url.pathname === "/settings" && req.method === "GET") {
       const j = await localSettings(), age = await ageNow(), mine = !!await storedKey(req), pick = await modelFor(req, mine || url.searchParams.get("mykey") === "1");
-      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", age: age && isLocal(req) ? { ...age, ready: mayUse(age) } : null, chatgpt: isLocal(req) && !IN_GUEST && !isChild(age) ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, duoView: j.duoView === "together" ? "together" : "detail", videoFps: fpsOf(j.videoFps), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
+      return send(res, 200, { today: isLocal(req) ? await usedToday() : null, myKey: mine, shared: !NO_SHARED, quota: quotaOf(req) && { left: guestClaim.left(quotaOf(req).who, quotaOf(req).max), max: quotaOf(req).max }, pc: pcProgram(OPENCODE, existsSync), guest: IN_GUEST, exportMail: isLocal(req) ? j.exportMail ?? "" : "", age: age && isLocal(req) ? { ...age, ready: mayUse(age) } : null, chatgpt: isLocal(req) && !IN_GUEST && !isChild(age) ? { login: await gpt.has() } : null, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", mode: pick.mode ?? null, estaStyle: await styleNow(), manual: j.manual !== false, duoView: j.duoView === "together" ? "together" : "detail", videoFps: fpsOf(j.videoFps), pickUrl: pickUrl(), share: isLocal(req) && !IN_GUEST && urlOf(join(UI, "share-url.txt")) ? j.share ?? "ask" : null });
     }
     // 라우터만 부른다: 스킬을 ChatGPT 로 돌릴 때의 한 단계. 브라우저의 요청(Origin 있음)과 값이 다른 요청은 받지 않는다
     if (url.pathname === "/chatgpt/step" && req.method === "POST") {
@@ -1256,13 +1282,21 @@ createServer(async (req, res) => {
       const j = await readJson(req), op = url.pathname.slice(9), vm = myVm(String(j.client ?? ""));
       if (!vm && op === "logout") { await gpt.forget(); return send(res, 200, { login: false }); }   // 모쥐 가 꺼져 있어도 이 기기에서 지운다
       if (!vm && op === "state") return send(res, 200, { here: null, login: await gpt.has() });
-      const age = ["ask", "login"].includes(op) ? await ageNow() : null; if (age && !mayUse(age)) return send(res, 403, { error: NEED_AGE, need_age: true }); if (isChild(age)) return send(res, 403, { error: NO_GPT });
+      const age = ["ask", "find", "login"].includes(op) ? await ageNow() : null; if (age && !mayUse(age)) return send(res, 403, { error: NEED_AGE, need_age: true }); if (isChild(age)) return send(res, 403, { error: NO_GPT });
+      if (op === "find") { const q = String(j.question ?? ""); if (unsafe(q)) return send(res, 200, {}); const p = await findForGpt(req, String(j.client ?? ""), q, j.search, () => res.destroyed); return res.destroyed ? undefined : send(res, 200, p ?? {}); }   // 모두의 AI 는 이것을 기다리지 않고 먼저 시작한다
       if (!vm) return send(res, 409, { error: NO_VM });
       if (op === "ask") { const why = unsafe(j.question ?? j.text); if (why) return send(res, 422, { error: SAY[why] }); }
+      const more = op === "ask" ? readCarry(j.carry) : null; if (more) j.text = carryPrompt(String(j.text ?? ""), more);   // 멈춘 답을 이어 쓴다
+      const lost = op === "ask" && !more ? talk.missed(isLocal(req) ? "local" : visitor(req), askedAs(j.question)) : ""; const from = lost ? talk.from(isLocal(req) ? "local" : visitor(req), askedAs(j.question), "gpt") : null; if (lost) j.text = `${lost}\n\n[지금 질문]\n${j.text}`;   // ChatGPT 가 답하지 못한 질문은 모두의 AI 의 답으로 잇는다
       if (op === "ask") tokens.delete(String(j.client ?? ""));   // 앞 답의 숫자가 남지 않게 한다
       if (op === "used") return send(res, 200, { used: await gptUsed.of(String(j.client ?? "")), model: gpt.model(), today: isLocal(req) ? await usedToday() : null });
       if (op === "ask" && /전화|문자/.test(String(j.question ?? j.text ?? ""))) j.text += `\n\n[앱 안내: 전화와 문자는 이 앱이 연다. 사용자가 전화나 문자를 부탁했으면 못 한다고만 하지 말고 "엄마한테 전화해줘", "엄마한테 늦는다고 문자 보내줘"처럼 받는 사람을 넣어 다시 말하면 된다고 짧게 알려라. 그런 부탁이 아니면 이 안내는 말하지 마라.]`;
-      try { return send(res, 200, await gpt(vm, op, j)); } catch (e) { return send(res, 502, { error: e.message }); }
+      try {
+        const r = await gpt(vm, op, j), cid = String(j.client ?? "");
+        if (op === "ask" && r.id && isLocal(req)) picks.settle("local");   // 다음 질문으로 넘어갔다
+        if (op === "ask" && r.id) gptTalks.set(cid, { id: r.id, who: isLocal(req) ? "local" : visitor(req), q: askedAs(j.question), part: more?.part }); else noteGpt(cid, r?.job);
+        return send(res, 200, from ? { ...r, from } : r);
+      } catch (e) { return send(res, 502, { error: e.message }); }
     }
     // 여권 사진: 이 PC 의 우리 화면에서만 받는다. 모델에는 보내지 않는다
     // 화면이 끊겼다 돌아왔을 때 이어 보기, 그리고 멈추기
@@ -1270,6 +1304,12 @@ createServer(async (req, res) => {
       if (!fromOurPage(req)) return send(res, 403, { error: "이 PC 의 대화창에서만 볼 수 있습니다" });
       const id = String((await readJson(req)).client ?? ""); if (url.pathname === "/chat/stop") return send(res, 200, { stopped: holds.stop(id) });
       const h = holds.view(id); if (h?.body) res.once("finish", () => holds.drop(id)); return send(res, 200, { held: h });
+    }
+    // 두 답 가운데 고르기 (ui/talk.mjs). ai 가 null 이면 취소
+    if (url.pathname === "/chat/pick" && req.method === "POST") {
+      if (!fromOurPage(req)) return send(res, 403, { error: "이 PC 의 대화창에서만 쓸 수 있습니다" });
+      const j = await readJson(req); const who = isLocal(req) ? "local" : visitor(req), q = askedAs(j.question), ok = talk.pick(who, q, j.ai ?? null, j.stopped === true); if (ok && who === "local") picks.pick(who, q, j.ai ?? null);
+      return send(res, 200, { ok, counted: ok && who === "local" && picks.on() && (await localSettings()).share !== "never" });
     }
     if (url.pathname === "/chat/away" && req.method === "POST") {
       if (!fromOurPage(req)) return send(res, 403, { error: "이 PC 의 대화창에서만 쓸 수 있습니다" });
@@ -1568,7 +1608,7 @@ createServer(async (req, res) => {
         return send(res, 200, why ? { up: false, why } : { up: true });
       }
       const stuck = process.env.MODU_G === "1" && asked && !myVm(asked) ? await vmWhy(join(BOOT, "snapshots")) : null; if (stuck) return send(res, 200, { up: false, stuck: true, why: stuck });   // 기다려도 켜지지 않는다
-      if (first && PLACE !== "pc" && myVm(asked)) return send(res, 200, await vmSame(myVm(asked), true));
+      if (first && PLACE !== "pc" && myVm(asked)) { const vm = myVm(asked), r = await vmSame(vm, true); if (r.up) warmGpt(vm); return send(res, 200, r); }
       const why = PLACE === "pc" ? null : asked && !myVm(asked) ? "이 화면의 모쥐 가 아직 연결되지 않았습니다." : await vmUp(asked ? myVm(asked) : true);
       return send(res, 200, why ? { up: false, why } : { up: true });
     }
@@ -1624,7 +1664,7 @@ createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/chat") {
       chatting++; res.once("close", () => { chatting--; });
       const send = (r, code, obj) => { if (code === 200) away.done(String(client ?? ""), obj); return sendNow(r, code, obj); };   // 이 요청의 답은 모두 여기를 지난다
-      const { message, client, exaoneKey, choice, passport, title, values, help: wantHelp, mode: chatMode, place, start, search: wantWeb, canSearch, web, quick, ours, sharedKey, sms: smsBody } = await readJson(req);
+      const { message, client, exaoneKey, choice, passport, title, values, help: wantHelp, mode: chatMode, place, start, search: wantWeb, canSearch, web, quick, ours, sharedKey, sms: smsBody, carry: carryBody, split } = await readJson(req), more = isLocal(req) ? readCarry(carryBody) : null;   // more: 멈춘 답을 이어 쓴다. 이 기기에서만
       req.asked = { client: String(client ?? ""), text: String(message ?? "") };   // 오류가 나면 어느 스킬이었는지 적는다
       res.once("close", () => { if (!holds.active(String(client ?? ""))) settle(String(client ?? ""), !res.writableFinished); });
       if (isLocal(req) && ["vm", "pc"].includes(place)) wants.set(String(client ?? ""), place);   // 이 PC 를 고르는 것은 이 PC 에서 연 화면만 된다
@@ -1673,13 +1713,8 @@ createServer(async (req, res) => {
         }
       }
       if (chatMode === "gpt") {
-        const q = isLocal(req) && !IN_GUEST && !estaSessions.has(cidOf(client)) && await gpt.has() ? gptQuery(message, wantWeb) : null, step = (t) => liveLog(cidOf(client), "step", t); let p = null;   // ESTA 에 답하는 이름이나 여권 정보가 검색어로 나가면 안 된다
-        if (process.env.MODU_G === "1" && isLocal(req)) { const h = await vmHealth(); if (h) step(h); }   // 느릴 때 까닭을 "과정 보기" 에서 알 수 있게 한다
-        if (q) try {
-          step(`웹에서 찾는 중: "${q}"`); p = gptPrompt({ question: String(message), query: q, found: await search(q, { call: callBrowse, engines: enginesFor(String(message)), deep: /자세히|정리|비교|분석/.test(message), log: step, stop: () => res.destroyed }) });
-          step(p ? `찾은 글 ${p.refs.length}개를 ChatGPT 에 넣습니다` : "찾은 글이 없어 질문만 ChatGPT 에 보냅니다");
-        } catch (e) { step(`웹에서 찾지 못했습니다 (${String(e.message).slice(0, 80)}). 질문만 ChatGPT 에 보냅니다`); }
-        return res.destroyed ? undefined : sendNow(res, 200, { pass: true, ...p });
+        if (split === true) return sendNow(res, 200, { pass: true, find: true });   // 화면이 두 AI 를 함께 시작하고, 찾는 일은 /chatgpt/find 로 따로 부탁한다
+        const p = await findForGpt(req, cidOf(client), String(message), wantWeb, () => res.destroyed); return res.destroyed ? undefined : sendNow(res, 200, { pass: true, ...p });
       }   // 전화도 문자도 아니다. 화면이 ChatGPT 에게 묻는다
       // 대화창 팝업에서 고른 버튼. 우리가 보여 준 창의 버튼일 때만 그 버튼 한 번을 허락한다
       let shown = dialogs.get(String(client ?? ""));
@@ -1745,7 +1780,7 @@ createServer(async (req, res) => {
       // 일반 메뉴의 웹 검색. 다른 기기는 자기 Chrome 이 연결되어 있을 때만(canSearch) 그 화면이 찾아서 다시 보낸다(web)
       const general = chatMode === "general" && choice === undefined && !upload, asked0 = !isLocal(req) && general && web ? waitingWeb.get(String(client ?? "")) : null;
       const back = asked0 && asked0.who === visitor(req) && asked0.message === msg && asked0.until > Date.now() ? asked0 : null; if (back) waitingWeb.delete(String(client ?? ""));
-      const canWeb = general && !NO_WEB.test(msg) && !skills.called(msg) && !startsEsta(msg, false) && (isLocal(req) || canSearch === true || !!back), asked1 = wantsSearch(msg),
+      const canWeb = general && !more && !NO_WEB.test(msg) && !skills.called(msg) && !startsEsta(msg, false) && (isLocal(req) || canSearch === true || !!back), asked1 = wantsSearch(msg),
         // 검색이 기본(wantWeb)이어도 ESTA 가 진행 중이면 찾지 않는다. 답으로 적은 이름이나 여권 정보가 검색어로 나가면 안 된다
         webNow = canWeb && (!!back || asked1 || (wantWeb === true && !noNeed(msg) && !estaSessions.has(String(client ?? ""))));
       if (lite(req) && (startsEsta(msg, false) || isPractice(msg) || skills.called(msg))) return refuse(HERE);   // 횟수를 쓰기 전에 알린다
@@ -1809,32 +1844,34 @@ createServer(async (req, res) => {
       // 이 기기의 일반 질문은 화면이 끊겨도 계속한다. run 은 "멈추기"를 눌렀을 때만 끊긴다
       const held = quickChat && !esta ? (chatting++, holds.start(String(client ?? ""), msg, () => { chatting--; })) : null, run0 = held?.run ?? res;
       // 화면이 뒤에 있으면 멈춰서 답을 못 받았을 수 있다. 화면이 /chat/held 로 받아 갈 때까지 둔다
-      const out = (obj) => { if (held) { holds.done(held, obj); res.once("finish", () => { if (!away.is(held.id)) holds.drop(held.id, held); }); if (res.destroyed && !held.run.destroyed) away.done(held.id, obj); } if (!res.destroyed) send(res, 200, obj); }, sorry = (text) => out({ text, sent: [], blocked: [], saved_to_vm: false });
-      const cid = String(client ?? ""), byWeb = async (words) => { try { return await fromWeb(words); } catch (e) { if (!held) throw e; return { text: `답을 받지 못했습니다: ${e.message}`, sources: [], failed: true }; } }, fromWeb = async (words) => {
+      const out = (obj) => { if (held) { holds.done(held, obj); res.once("finish", () => { if (!away.is(held.id)) holds.drop(held.id, held); }); if (res.destroyed && !held.run.destroyed) away.done(held.id, obj); } if (!res.destroyed) send(res, 200, obj); };
+      // 답이 도중에 끊겼다. 받은 데까지 보이고, 화면에 "이어서 답하기"가 나오게 한다(cut)
+      const broken = (e) => { const partial = joinText(more?.part, e.partial); return { text: `${partial ? `${partial}\n\n` : ""}답을 받지 못했습니다: ${e.message}`, cut: true, partial }; };
+      const cid = String(client ?? ""), byWeb = async (words) => { try { return await fromWeb(words); } catch (e) { if (!held) throw e; return { ...broken(e), sources: [], failed: true }; } }, fromWeb = async (words) => {
         const opt = { key, model: pick.model }, query = back?.query ?? words ?? await searchWords(msg, who, opt);
         if (!query) return null;
         if (!isLocal(req) && !back) { waitingWeb.set(cid, { who, message: msg, query, until: Date.now() + 120000 }); if (waitingWeb.size > 200) waitingWeb.delete(waitingWeb.keys().next().value); return { ask: query }; }
-        return answerFromWeb(cid, msg, { query, web: back ? cleanFound(web) : null, who, res: run0, ...opt });
+        return answerFromWeb(cid, msg, { query, web: back ? cleanFound(web) : null, who, res: run0, duo: ours === true, ...opt });
       };
       const sendWeb = (w) => {
         if (w.ask) return out({ text: "", need_search: w.ask, sent: [], blocked: [], saved_to_vm: false });
-        if (!w.failed) { history.push({ who, prompt: msg, answer: w.text }); if (history.length > 20) history.splice(0, history.length - 20); }
-        return out({ text: w.text, sources: w.sources, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", sent: [], blocked: [], saved_to_vm: false });
+        const from = more ? null : talk.from(who, msg, "ours"); if (!w.failed) talk.add(who, msg, { answer: w.text, duo: ours === true });
+        return out({ text: w.text, ...(from && !w.failed && { from }), ...(w.cut && { cut: true, partial: w.partial }), sources: w.sources, model: pick.model === "chatgpt" ? "chatgpt" : "k-exaone", sent: [], blocked: [], saved_to_vm: false });
       };
       if (webNow && !esta) { const w = await byWeb(); if (run0.destroyed) return; if (w && !(w.failed && !asked1)) return sendWeb(w); }   // 찾아 달라는 말이 아니었으면, 검색이 안 될 때 모델이 바로 답한다
       if (quickChat && !esta) {
         const system = `너는 "모두의 쥐피티"다. ${NAMES} 질문에 바로 짧게 한국어로 답하라. 오늘은 ${today()} 이다.${canWeb ? ` ${OFFER}` : ""}${lite(req) ? "" : `\n[스킬 목록] ${catalog(list).map((s) => `${s.title}(${s.desc})`).join(", ")}. 할 수 있는 일이나 스킬을 물으면 이 목록으로 답하고, 시작하려면 "이름 실행"이라고 적으라고 알려라.`}`;
-        const say = (model) => askRouter(system, [historyBlock(who), `[질문]\n${msg}`].filter(Boolean).join("\n\n"), { key, model, ms: 120000, max: 16000, res: run0, live: cid }).then((t) => { if (!t.trim()) throw new Error("빈 답을 받았습니다"); return t.trim(); });
+        const say = (model) => askRouter(system, [historyBlock(who, msg), more ? carryPrompt(msg, more) : `[질문]\n${msg}`].filter(Boolean).join("\n\n"), { key, model, ms: 120000, max: 16000, res: run0, live: cid }).then((t) => { if (!t.trim()) throw new Error("빈 답을 받았습니다"); return joinText(more?.part, t); });
         let used = pick.model, text;
         try { text = await say(used); }
         catch (e) {
           if (run0.destroyed) return;
-          if (!pick.fallback || !await gpt.has().catch(() => false)) return sorry(`답을 받지 못했습니다: ${e.message}`);
-          text = await say(used = "chatgpt").catch((x) => null); if (run0.destroyed) return; if (!text) return sorry(`답을 받지 못했습니다: ${e.message}`);
+          const cut = () => out({ ...broken(e), sent: [], blocked: [], saved_to_vm: false }); if (!pick.fallback || !await gpt.has().catch(() => false)) return cut();
+          text = await say(used = "chatgpt").catch((x) => null); if (run0.destroyed) return; if (!text) return cut();
         }
         const words = canWeb ? askedQuery(text) : null, w = words ? await byWeb(words) : null; if (run0.destroyed) return; if (w) return sendWeb(w);   // 모른다며 검색을 부탁했다
-        history.push({ who, prompt: msg, answer: text }); if (history.length > 20) history.splice(0, history.length - 20);
-        return out({ text, model: used === "chatgpt" ? "chatgpt" : "k-exaone", sent: [], blocked: [], saved_to_vm: false });
+        const from = more ? null : talk.from(who, msg, "ours"); talk.add(who, msg, { answer: text, duo: ours === true });
+        return out({ text, ...(from && { from }), model: used === "chatgpt" ? "chatgpt" : "k-exaone", sent: [], blocked: [], saved_to_vm: false });
       }
       if (estaSid && permStates.has(estaSid) && choice !== undefined && shown) {
         if (shown.kind === "terms" || isCodeSubmit(shown, choice)) delete permStates.get(estaSid).agreed; else agreeTo(permStates.get(estaSid), shown, choice);
@@ -1948,8 +1985,7 @@ createServer(async (req, res) => {
       if (estaMode && run.sid) { estaSessions.set(String(client ?? ""), run.sid); saveEsta(); }
       const text = estaMode && run.outcome === "ok" && run.final ? run.final.trim() : run.text;
       if (!estaMode) {
-        history.push({ who, prompt: msg, answer: text });
-        if (history.length > 20) history.splice(0, history.length - 20);
+        talk.add(who, msg, { answer: text });
       }
       const all = extractCommands(text);
       // ESTA 게이트 파일은 opencode 가 만들지 못한다. 사용자가 채팅에 "게이트 승인 gate_N_이름" 이라고 쓸 때만 만든다.

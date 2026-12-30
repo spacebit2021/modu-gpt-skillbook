@@ -36,11 +36,11 @@ export function chatgpt({ call, file, prepare = null, get = fetch, leftMs = 1500
     return s;
   }
   // Codex 는 열쇠를 새로 받으면 옛것을 못 쓰게 된다. 화면이 내려가 아무도 묻지 않는 사이에 모쥐 가 꺼져도 새것이 남도록 스스로 살핀다
-  let eye = null, synced = 0;
+  let eye = null, synced = 0, holding = 0;
   function watch(vm, busy) {
     clearTimeout(eye); let lost = 0;
     const look = async () => {
-      if (now() - synced >= busyWatchMs) try { const s = await one(async () => { const s = await sync(vm, await call(vm, "state")); synced = now(); return s; }); lost = 0; busy = s.job?.done === false; if (!s.login) return; } catch { if (++lost >= 5) return; }
+      if (!holding && now() - synced >= busyWatchMs) try { const s = await one(async () => { const s = await sync(vm, await call(vm, "state")); synced = now(); return s; }); lost = 0; busy = s.job?.done === false; if (!s.login) return; } catch { if (++lost >= 5) return; }
       eye = setTimeout(look, busy ? busyWatchMs : watchMs); eye.unref?.();
     };
     eye = setTimeout(look, busy ? busyWatchMs : watchMs); eye.unref?.();
@@ -57,7 +57,13 @@ export function chatgpt({ call, file, prepare = null, get = fetch, leftMs = 1500
     }
     chat = { id: r.id, client, at: Date.now() }; return r;
   }
-  const gpt = (vm, op, body = {}) => one(async () => {
+  /** 답을 기다리는 화면에게는 바뀐 것이 생기면 알린다. 기다리는 동안 다른 일(멈추기)이 줄을 서지 않게 줄 밖에서 기다린다 */
+  async function gpt(vm, op, body = {}) {
+    if (op !== "state" || !body.seen) return run(vm, op, body);
+    if (chat && body.client === chat.client) chat.at = now(); holding++; let s; try { s = await call(vm, "state", { wait: 6000, seen: String(body.seen) }); } finally { holding--; }
+    return run(vm, op, body, s);
+  }
+  const run = (vm, op, body, had) => one(async () => {
     if (!OPS.has(op)) throw new Error("모르는 요청");
     if (op === "model") { if (!prepare) return { model: null }; if (++swaps > MOST) { swaps = 0; return { model: null, why: `모델을 ${MOST}번 바꿔 물었지만 모두 거절당했습니다. 마지막 오류: ${String(body.error).slice(0, 300)}` }; } set = undefined; return models.next(await kept(), body.error); }   // 거절당한 모델을 바꾼다
     if (op === "renew") {   // 로그인이 거절됐다고 한다. 보관한 것으로 Codex 를 새로 켜 한 번 더 해 본다. 그래도 안 되면 화면이 로그인을 안내한다
@@ -68,7 +74,7 @@ export function chatgpt({ call, file, prepare = null, get = fetch, leftMs = 1500
     if (op === "logout") { clearTimeout(eye); await rm(file, { force: true }); await models.forget(); return call(vm, op); }
     if (op === "ask") { const s = await sync(vm, await call(vm, "state")); if (!s.here) throw new Error("이 모쥐 에는 Codex 가 없습니다"); if (!s.login) return { need_login: true }; await ready(vm, s); const q = { text: String(body.text ?? ""), thread: body.thread }; const client = body.client === undefined ? undefined : String(body.client), r = await (client === undefined ? call(vm, "ask", q) : askChat(vm, client, q)); asked = { id: r.id, client, again: !!q.thread }; watch(vm, true); return { ...r, model: set ?? null }; }
     if (op === "state" && chat && body.client === chat.client) chat.at = Date.now();
-    const s = await sync(vm, await call(vm, op)); synced = now(); if (s.job?.done && !s.job.error) swaps = 0;
+    const s = await sync(vm, had ?? await call(vm, op)); synced = now(); if (s.job?.done && !s.job.error) swaps = 0;
     if (op === "state" && body.warm && s.login && !s.job) one(async () => { await ready(vm, s); watch(vm, false); }).catch((e) => console.error("Codex 를 미리 켜지 못했습니다:", e.message));   // ChatGPT 를 켠 화면이 알린다. 질문은 이것이 끝난 뒤에 간다
     return s;
   });
@@ -87,8 +93,8 @@ export function chatgpt({ call, file, prepare = null, get = fetch, leftMs = 1500
         if (r.need_login) throw new Error("ChatGPT 로그인이 필요합니다. 스킬북에서 로그인해 주세요");
         stepping = true; const stop = () => gpt(vm, "stop").catch(() => {}); signal?.addEventListener("abort", stop, { once: true });
         try {
-          for (let lost = 0; ; await wait()) {
-            signal?.throwIfAborted(); let j; try { j = (await gpt(vm, "state")).job; lost = 0; } catch (e) { if (++lost > 20) throw e; continue; }
+          for (let lost = 0, seen; ; await wait()) {
+            signal?.throwIfAborted(); let j; try { const s = await gpt(vm, "state", { seen }); j = s.job; seen = s.sig; lost = 0; } catch (e) { if (++lost > 20) throw e; continue; }
             if (j?.id !== r.id) throw new Error("모쥐 가 새로 켜져 답을 받지 못했습니다");
             if (j.done) { if (!j.error) { swaps = 0; return j.text; } const n = await gpt(vm, "model", { error: j.error }); if (n.model) break; throw new Error(n.why ?? j.error); }   // 모델만 바꿔 다시 묻는다
           }

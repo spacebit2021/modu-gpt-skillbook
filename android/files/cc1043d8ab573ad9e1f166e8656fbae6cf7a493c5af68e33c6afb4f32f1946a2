@@ -112,6 +112,9 @@ function keep() {
   textarea { resize: none; height: 56px; }
   button { padding: 8px 14px; border: 0; border-radius: 6px; background: #3b6fd8; color: #fff; cursor: pointer; font: inherit; }
   button.gray { background: #777; } .row:has(> #gptGo) { flex-wrap: wrap; } .row > :is(#detail, #logOpen, #gptGo, #gptOut) { white-space: nowrap; padding-left: 10px; padding-right: 10px; } #gptGo[aria-pressed=true] { background: #9fd; color: #123; font-weight: 600; }
+  .from { display: block; margin: 4px 0; color: #2457c5; font-size: calc(15px * var(--k, 1)); font-weight: 600; }   /* 어디서 이어받았는지 */
+  .pick { display: block; margin: 10px 0 4px; font-size: calc(16px * var(--k, 1)); padding: 9px 14px; background: #fff; color: #1a4f9c; border: 2px solid #9db7e6; } .pick[aria-pressed=true] { background: #1a4f9c; color: #fff; border-color: #1a4f9c; } .duo.picked > .answer { box-shadow: -4px 0 0 #1a4f9c; padding-left: 8px; }   /* 두 답 가운데 고르기 */
+  .carry { display: block; margin: 10px 0 4px; font-size: calc(17px * var(--k, 1)); padding: 10px 16px; }   /* 멈춘 답 아래의 "이어서 답하기" */
   #gptOut { background: #fff; color: #444; border: 1px solid #99a; }   /* 켜고 끄는 단추와 헷갈리지 않게 테두리만 */
   @media (max-width: 620px) { body.gpt .row > :is(#detail, #logOpen, #gptGo, #gptOut) { font-size: min(calc(14px * var(--k, 1)), 4.3vw); padding-left: 7px; padding-right: 7px; } body.gpt:not(.lite) .row > #gptGo { order: -2; } body.gpt:not(.lite) .row > #gptOut { order: -1; } }   /* 휴대폰에서 세 단추가 한 줄에 들어가게 */
   #duoPick { white-space: nowrap; align-self: center; } #duoPick label { display: inline-flex; align-items: center; gap: .3em; padding: 6px 4px; margin-left: 6px; cursor: pointer; } #duoPick input { flex: none; width: 1.15em; height: 1.15em; margin: 0; accent-color: #1a4f9c; }
@@ -179,7 +182,7 @@ function keep() {
 #mirror.terms #mirrorPic { order: 1; margin-top: 10px; } #mirror.terms .btns { order: 2; }
 #mirrorBtns.terms { display: flex; flex-direction: column; gap: 8px; flex: 1; }
 #mirrorBtns.terms .pick, #mirrorBtns.terms button { width: 100%; text-align: left; }
-#makeSkill, #toSheet { padding: 8px 14px; border-radius: 6px; background: #777; color: #fff; text-decoration: none; }
+#makeSkill, #toSheet, #toPicks { padding: 8px 14px; border-radius: 6px; background: #777; color: #fff; text-decoration: none; }
 #mirrorPic { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 10px; }
 #mirrorPic[hidden] { display: none; }
 .spot { position: absolute; padding: 0; background: transparent; border-radius: 4px; cursor: pointer; }
@@ -242,7 +245,7 @@ function keep() {
   body.lite header { flex-wrap: wrap; gap: 3px; padding: 6px 5px; } body.lite header::after { display: none; } body.lite header:has(#keyState:empty) { flex-wrap: nowrap; }
   body.lite header > * { font-size: clamp(11px, 3.1vw, 15px) !important; white-space: nowrap; flex: none; margin: 0; } body.lite #keyOpen, body.lite header .btnlink, body.lite #siteLink { padding: 7px 4px; border-radius: 6px; line-height: 1.3; }
   body.lite #keyOpen :is(b, span) { font-size: inherit; } body.lite #siteLink { background: #3a4356; color: #fff !important; text-decoration: none; }
-  body.lite #keyOpen { order: 1; } body.lite #toSheet { order: 2; } body.lite #siteLink { order: 3; } body.lite #status { order: 4; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; } body.lite #browserState:empty { display: none; }
+  body.lite #keyOpen { order: 1; } body.lite :is(#toSheet, #toPicks) { order: 2; } body.lite #siteLink { order: 3; } body.lite #status { order: 4; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; } body.lite #browserState:empty { display: none; }
   /* 맨 아래: 글씨 크기 | 말하기 | 웹 검색 */
   body.lite main { padding: 4px; } body.lite #chat { padding: 8px 10px; } body.lite .row { padding: 8px; } body.lite .modes { display: none; } body.lite textarea { height: calc(60px * var(--k)); box-sizing: border-box; } body.lite #ask, body.lite #askStop { padding: 8px 10px; }
   body.lite #micRow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 0 8px 8px; } body.lite #mic { width: calc(60px * var(--k)); height: calc(60px * var(--k)); grid-column: 2; }
@@ -256,6 +259,7 @@ function keep() {
 <header>
   <button id="keyOpen" type="button" aria-haspopup="dialog" title="눌러서 내 키를 넣거나 바꿉니다" aria-label="모두의 쥐피티, 내 키 넣기와 바꾸기"><b>모두의 쥐피티</b><i aria-hidden="true" style="font-style:normal;margin-left:1px">🔑</i> <span id="keyState"></span></button>
   <a id="toSheet" class="btnlink" href="/web/sheet.html" target="_blank" rel="noopener" title="질문의 답을 엑셀 같은 표로 봅니다. 대화창에서 한 질문의 답도 들어 있습니다">AI 시트</a>
+  <a id="toPicks" class="btnlink" target="_blank" rel="noopener noreferrer" title="사람들이 모두의 AI 와 ChatGPT 가운데 어느 답을 골랐는지 개수를 봅니다" hidden>고른 AI</a>
   <span id="status"></span> <span id="browserState" class="muted" role="status"></span> <a id="browserInstall" class="muted" href="https://chromewebstore.google.com/detail/opencode-browse/mfnicocicmmlkpjnaffgihfjhdgjkdjg" target="_blank" rel="noopener noreferrer" title="Chrome 웹 스토어에서 확장을 직접 추가합니다">확장 설치 페이지</a>
 </header>
 <dialog id="keyDlg" aria-labelledby="keyTitle">
@@ -353,6 +357,7 @@ function keep() {
 import { vmResult, resultView } from "./sheet/vm-result.mjs";
 import { makeMic } from "./mic.mjs";
 import { showText } from "./bold.mjs";
+import { join as joinText, whole } from "./sheet/carry.mjs";
 const $ = (id) => document.getElementById(id);
 const HDR = 16;                 // 제어 블록 바이트 (ctrl: head, tail, 스냅샷 요청, 예약)
 const CAP = 1 << 16;
@@ -965,7 +970,7 @@ $("gptGo").hidden = !LOCAL;
 const setDuo = (v) => { for (const r of document.querySelectorAll("#duoPick input")) r.checked = r.value === v; $("chat").classList.toggle("together", v === "together"); };
 for (const r of document.querySelectorAll("#duoPick input")) r.onchange = () => { setDuo(r.value); const d = [...document.querySelectorAll("#chat .duo.ours")].at(-1); if (d) showTop(d); postJson("/settings/duo-view", { view: r.value }).catch(() => {}); };
 const showTop = (el) => { $("chat").scrollTop += el.getBoundingClientRect().top - $("chat").getBoundingClientRect().top; };
-if (LOCAL) fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((j) => setDuo(j.duoView)).catch(() => {});
+if (LOCAL) fetch(`${BRIDGE}/settings`).then((r) => r.json()).then((j) => { setDuo(j.duoView); if (j.pickUrl) { $("toPicks").href = j.pickUrl; $("toPicks").hidden = false; } }).catch(() => {});   // 받는 곳이 있을 때만 "고른 AI" 를 보인다
 let webOn = localStorage.getItem("web-search") !== "auto";   // 기본은 웹 검색. 끄면 필요할 때만
 const showWebOn = () => { $("webOn").classList.toggle("on", webOn); $("webOn").setAttribute("aria-pressed", String(webOn)); $("webOn").textContent = `웹 검색${LITE ? "\n" : ": "}${webOn ? "기본" : LITE ? "가끔" : "필요할 때"}`; };
 $("webOn").onclick = () => { webOn = !webOn; localStorage.setItem("web-search", webOn ? "on" : "auto"); showWebOn(); };
@@ -1921,11 +1926,44 @@ async function heldAnswer(sig) {
   }
   return null;
 }
+// 멈춘 답을 이어 쓰기: 받던 글과 다른 AI 의 답을 적어 두었다가, 단추를 누르면 함께 넘겨 끊긴 곳부터 쓰게 한다 (carry.mjs)
+let turn = null;   // 지금 질문. q: 질문, gpt/ours: 지금까지 받은 글, web: ChatGPT 에 준 찾은 글, cut: 끝나지 않은 답(누구 → 답 칸), why: ChatGPT 가 멈춘 까닭
+const CARRY = "이어서 답해줘", GO_CARRY = /^(이어서|계속)(\s*(답|답변|대답|말|써|쓰기|진행)?\s*(해|하기)?\s*(줘|주세요)?)[.!]?$/;
+const AI = { gpt: "ChatGPT", ours: "모두의 AI" }, fromLine = (t) => { const d = document.createElement("span"); d.className = "from"; d.textContent = `↪ ${t}`; return d; };
+/** 앞 질문을 다른 쪽의 답에서 이어받았으면(from, 브리지가 알린다) 답 위에 적는다 */
+function showFrom(answer, from) { if (!from?.ai) return; answer.parentElement.querySelector(".from.top")?.remove(); const d = fromLine(`앞 질문 "${from.q}" 은 ${from.pick ? "고른 " : ""}${AI[from.ai]} 의 답에서 이어받음`); d.classList.add("top"); answer.before(d); }
+/** 이어 쓴 답을 보인다. 앞에 받아 둔 글이 있으면 이어진 자리에, 없으면 답 위에 표시한다. c: { part, other, by(앞 글을 쓴 쪽) }, who: 이어 쓴 쪽 */
+function showCarried(el, text, c, who) {
+  const head = c?.part ?? "", t = String(text ?? ""); if (!c) return showText(el, t);
+  if (!head || !t.startsWith(head) || (head.match(/^\s*```/gm)?.length ?? 0) % 2) { showText(el, t); el.prepend(fromLine(head ? "멈춘 답을 이어 씀" : c.other ? `${AI[who === "gpt" ? "ours" : "gpt"]} 의 답을 이어받아 씀` : "처음부터 다시 씀")); return; }
+  const rest = document.createElement("div"); showText(rest, t.slice(head.length).trimStart()); showText(el, head); if (rest.textContent) el.append(fromLine(c.by && c.by !== who ? `여기부터 ${AI[who]} 가 ${AI[c.by]} 의 답을 이어 씀` : "여기부터 이어 씀"), ...rest.childNodes);
+}
+/** 두 답이 다 나왔거나, 두 AI 에 물었는데 사용자가 한쪽을 멈췄으면(stopped) 끝까지 나온 답(ais)을 고를 수 있게 한다. 고르면 다음 질문부터 두 AI 가 그 답에서 잇는다. 다시 누르면 취소 */
+function offerPick(t, ais, stopped) {
+  const all = Object.entries(t.box).filter(([ai]) => ais.includes(ai)).map(([ai, box]) => { const b = document.createElement("button"); b.type = "button"; b.className = "pick"; box.append(b); return { ai, box, b }; }); let on = null;
+  const show = () => { for (const x of all) { const me = on === x.ai; x.b.textContent = me ? "✓ 고른 답 · 다음 질문은 여기서 이어감" : "이 답 선택"; x.b.setAttribute("aria-pressed", String(me)); x.box.classList.toggle("picked", me); } };
+  for (const x of all) x.b.onclick = async () => {
+    const want = on === x.ai ? null : x.ai; for (const y of all) y.b.disabled = true;
+    const r = await postJson("/chat/pick", { client: CLIENT, question: t.q, ai: want, stopped }).catch(() => null); for (const y of all) y.b.disabled = false;
+    if (r?.ok) { on = want; show(); for (const b of Object.values(t.box)) b.querySelector(".pickNote")?.remove(); if (want && r.counted) { const p = document.createElement("small"); p.className = "muted pickNote"; p.textContent = "어느 AI 를 골랐는지 개수만 보냅니다. 질문과 답은 보내지 않습니다."; t.box[want].append(p); } } else x.b.textContent = "고르지 못했습니다. 프로그램이 새로 켜졌거나 답이 오래됐습니다";
+  };
+  show();
+}
+function offerCarry(box, who, t) {
+  const to = who === "gpt" && /usage limit|rate limit|quota/i.test(t.why ?? "") ? "ours" : who, b = document.createElement("button");   // 한도를 다 쓴 ChatGPT 에 다시 물어도 같은 오류다
+  const carry = { who: to, by: who, q: t.q, part: whole(t[who]), other: t[who === "gpt" ? "ours" : "gpt"], web: t.web, duo: t.duo }, two = to === "gpt" && t.cut.size === 2;
+  if (two) carry.both = { part: whole(t.ours), other: t.gpt };   // 둘 다 멈췄으면 함께 잇는다
+  b.type = "button"; b.className = "carry"; b.textContent = two ? "둘 다 이어서 답하기" : to === who ? "이어서 답하기" : "모두의 AI 가 이어서 답하기"; b.onclick = () => ask(undefined, undefined, undefined, { again: CARRY, carry }); box.append(b);
+}
 async function ask(choice, auto, passport, extra) {
+  if (!choice && !auto && !extra && passport === undefined && !$("ask").disabled && GO_CARRY.test($("msg").value.trim())) { const b = [...$("chat").querySelectorAll(".carry")].at(-1); if (b) { $("msg").value = ""; return b.click(); } }
   const v = extra?.again ? extra.again : auto ? auto : choice ? `팝업에서 "${choice}" 선택` : $("msg").value.trim();
   if (!v || $("ask").disabled) return;
   if (!choice && !auto && !extra?.again) $("msg").value = "";
   later = null;   // 사용자가 다른 말을 보냈으면 자동 진행은 없던 일로 한다
+  const carry = extra?.carry ?? extra?.back?.web?.carry ?? null; for (const b of document.querySelectorAll(".carry, .pick:not([aria-pressed=true])")) b.remove();
+  for (const b of document.querySelectorAll("button.pick")) b.replaceWith(fromLine("고른 답"));   // 지난 답은 더 고르지 않는다
+  const now = turn = { q: carry?.q ?? v, gpt: "", ours: "", web: carry?.web, duo: carry?.duo, cut: new Map(), why: null, box: {} }; if (carry) { now[carry.who] = carry.part; now[carry.who === "gpt" ? "ours" : "gpt"] = carry.other; }
   archive();
   const mine = addMsg("나", v), startShot = !choice && !auto && v.length < 60 && !/\d{4}|@/.test(v) ? pageCopy(mine.cloneNode(true)) : null;
   $("ask").disabled = true; tabWatch.turn++; if (!auto) askTell();
@@ -1934,7 +1972,7 @@ async function ask(choice, auto, passport, extra) {
   $("ask").hidden = true; $("askStop").hidden = false; $("askStop").disabled = false; $("askStop").textContent = "멈추기";
   const asked = Date.now(); let got = null;
   let goOn = false, seen = null, needHelp = false;   // 준비물 정리가 끝나면 묻지 않고 신청 화면까지 이어 간다
-  const byGpt = mode === "gpt" && !choice && !auto && passport === undefined, pending = addMsg(byGpt ? "ChatGPT 응답" : "모두의 AI에서 응답", ""), wait = document.createElement("span");   // 기다리는 동안에만 안내를 5초마다 바꿔 보인다
+  const byGpt = carry ? carry.who === "gpt" : mode === "gpt" && !choice && !auto && passport === undefined, pending = addMsg(byGpt ? "ChatGPT 응답" : "모두의 AI에서 응답", ""), wait = document.createElement("span");   // 기다리는 동안에만 안내를 5초마다 바꿔 보인다
   wait.className = "slow"; const slow = () => { wait.textContent = ` (${byGpt ? SLOW[1] : SLOW[Math.floor((Date.now() - asked) / 5000) % SLOW.length]})`; }; slow(); pending.firstChild.append(wait);
   const answer = pending.lastChild, view = thinkView(pending, !!choice || /^.{1,60}(실행|시작|진행)/.test(v));   // ESTA 는 진행 과정을 펼쳐 둔다
   let duo = false, live = view;   // duo: 답이 둘이다. live: 브리지가 보내는 진행 과정을 받을 답. ChatGPT 와 함께 물으면 모두의 AI 의 답이 받는다
@@ -1943,11 +1981,12 @@ async function ask(choice, auto, passport, extra) {
     // 새 일은 고른 실행 위치에서 한다. VM 이 준비되지 않으면 몰래 이 PC 로 넘기지 않고 까닭을 알린다. 하던 일의 다음 걸음은 시작한 곳에서 이어진다
     // 다른 기기의 SKILL 은 그 기기의 Chrome 에서 돌아야 해서 VM 을 기다리지 않는다
     if (byGpt) {   // 전화와 문자는 앱이 한다. 그 말이 아니면(pass) ChatGPT 에게 묻는다
-      const back = extra?.back; if (!back?.web) gptKeep({ wait: { v, at: asked } });
-      const j = back?.web ? { pass: true, ...back.web, back } : await orStop(callBridge("/chat", { message: v, mode: "gpt", client: CLIENT, search: webOn }, sig).then((r) => r.ok ? r.json() : { pass: true }).catch(() => ({ pass: true })));
-      if (j.pass) {
-        await pullSteps(view); live = null; duo = true;   // 여기까지는 ChatGPT 에 줄 글을 찾은 과정이다
-        const both = extra?.again && !(back && !back.web) ? null : askOurs(v, pending, orStop, sig, (x) => { live = x; });   // 로그인한 뒤 다시 묻는 것이면 모두의 AI 는 이미 답했다
+      const back = extra?.back; if (!back?.web && !carry) gptKeep({ wait: { v, at: asked } });
+      const j = back?.web ? { pass: true, ...back.web, back } : carry ? { pass: true, ...carry.web, carry } : await orStop(callBridge("/chat", { message: v, mode: "gpt", split: true, client: CLIENT, search: webOn }, sig).then((r) => r.ok ? r.json() : { pass: true }).catch(() => ({ pass: true })));
+      if (j.pass) {   // 두 AI 가 함께 시작한다. ChatGPT 에 줄 글은 askGpt 가 찾는다
+        if (j.find && !back?.web) gptKeep({ wait: { v, at: asked, web: { find: true } } });   // 여기서 화면이 닫혀도 모두의 AI 에게 두 번 묻지 않는다
+        await pullSteps(view); live = null; duo = now.duo = true;   // 여기까지는 ChatGPT 에 줄 글을 찾은 과정이다
+        const both = (carry && (!carry.both || back)) || (!carry && extra?.again && !(back && !back.web)) ? null : askOurs(now.q, pending, orStop, sig, (x) => { live = x; }, carry?.both);   // 로그인한 뒤 다시 묻는 것이면 모두의 AI 는 이미 답했다
         const [g] = await Promise.allSettled([askGpt(v, answer, view, tell, orStop, sig, j), both]); if (g.status === "rejected") throw g.reason; return;
       }
       pending.firstChild.firstChild.textContent = "안내"; showText(answer, j.text ?? ""); if (j.call?.length || j.call_allow) showCalls(answer, j.call, j.call_allow, v); if (j.sms) showSms(answer, j.sms); return;
@@ -1962,7 +2001,7 @@ async function ask(choice, auto, passport, extra) {
       answer.textContent = "";
     }
     // 일반 질문은 기다리지 않고 바로 묻는다. 모쥐 가 있어야 하는 말이면 브리지가 need_vm 으로 답하고, 그때 기다렸다가 다시 묻는다
-    const quick = LOCAL && fresh && place === "vm" && mode === "general" && !auto && !passport;
+    const quick = !!carry || (LOCAL && fresh && place === "vm" && mode === "general" && !auto && !passport); if (quick) now.cut.set("ours", pending);
     if (!quick && fresh && place === "vm" && (LOCAL || (mode !== "skill" && !extra?.start))) {
       const why = await orStop(readyVmSkill(tell));
       if (why) { answer.textContent = why + (LOCAL && !LITE ? "\n바로 하려면 아래 '실행 위치'에서 '이 PC'를 고르고 다시 보내 주세요." : ""); return; }
@@ -1971,7 +2010,7 @@ async function ask(choice, auto, passport, extra) {
     // 창을 띄워 둔 사이 VM 이 새로 켜지는 중이면 다 켜진 뒤에 이어 간다
     if (!fresh && !extra?.resume && LOCAL && place === "vm" && !vmReady && (starting || worker)) { await orStop(readyVmSkill(tell)); answer.textContent = ""; }
     const canSearch = LOCAL || (mode === "general" && guest.up && !!(await orStop(myChrome("/browser/mine").catch(() => null)))?.connected);
-    const body = { message: v, mode: !choice && !auto ? mode : undefined, place, client: CLIENT, exaoneKey: myKey(), choice, passport, search: webOn, canSearch, ...extra };
+    const body = { message: v, mode: !choice && !auto ? mode : undefined, place, client: CLIENT, exaoneKey: myKey(), choice, passport, search: webOn, canSearch, ...extra, ...(carry && { message: carry.q, mode: "general", carry: { part: carry.part, other: carry.other }, ours: carry.duo || undefined }) };
     let r = { ok: true }, j;
     if (extra?.resume) j = extra.held ?? await orStop(heldAnswer(sig)) ?? { text: "답을 찾지 못했습니다. 다시 물어봐 주세요." };
     else try { r = await orStop(callBridge("/chat", quick ? { ...body, quick } : body, sig)); j = await orStop(r.json()); }
@@ -1988,10 +2027,11 @@ async function ask(choice, auto, passport, extra) {
       const f = await net.ask("/search", { query: j.need_search, question: v }, { timeoutMs: 60000, signal: sig }).then((x) => x.json()).catch(() => null);
       r = await orStop(callBridge("/chat", { ...body, web: f?.found ?? [] }, sig)); j = await orStop(r.json());
     }
+    if (j.cut) { now.ours = j.partial || now.ours; now.cut.set("ours", pending); } else now.cut.delete("ours");
     if (r.ok && j.need_age) loadAge();
     if (r.ok) seen = j; needHelp = r.ok && !!j.help;
     if (r.ok && !choice && passport === undefined) got = j;
-    showText(answer, j.text ?? j.error ?? "(빈 응답)");
+    if (carry && r.ok && !j.cut) showCarried(answer, j.text, carry, "ours"); else showText(answer, j.text ?? j.error ?? "(빈 응답)"); showFrom(answer, j.from);
     if (r.ok && j.sources?.length) showSources(answer, j.sources);
     if (r.ok && (j.call?.length || j.call_allow)) showCalls(answer, j.call, j.call_allow, v);
     if (r.ok && j.sms) showSms(answer, j.sms);
@@ -2020,15 +2060,19 @@ async function ask(choice, auto, passport, extra) {
       answer.after(log);
     }
   } catch (e) {
-    if (sig.aborted) { answer.textContent = "멈췄습니다. 다른 질문을 바로 보낼 수 있습니다."; await new Promise((r) => setTimeout(r, 1200)); }   // 브리지가 하던 실행을 끝낼 시간
-    else answer.textContent = `오류: ${e.message}${e instanceof TypeError ? "  (모두의 쥐피티 UI 서버 127.0.0.1:8790 확인)" : ""}`;
+    const had = now[byGpt ? "gpt" : "ours"], over = had ? `${had}\n\n` : "";   // 받던 글은 지우지 않는다
+    if (sig.aborted) { showText(answer, `${over}멈췄습니다. 다른 질문을 바로 보낼 수 있습니다.`); await new Promise((r) => setTimeout(r, 1200)); }   // 브리지가 하던 실행을 끝낼 시간
+    else answer.textContent = `${over}오류: ${e.message}${e instanceof TypeError ? "  (모두의 쥐피티 UI 서버 127.0.0.1:8790 확인)" : ""}`;
   } finally {
     clearInterval(timer); wait.remove(); if (byGpt) gptKeep({ thread: gptThread, wait: null });
     foldable(answer);
     if (live) await pullSteps(live);
-    toSheet(got, v, asked, view);
+    toSheet(got, now.q, asked, view);
     view.finish();
     showTotal();
+    const whole2 = ["ours", "gpt"].filter((ai) => now[ai] && !now.cut.has(ai)), stop1 = sig.aborted && whole2.length === 1 && !$("gptOut").hidden;   // 로그인하지 않았거나 오류로 답이 없는 것은 고른 것이 아니다
+    if (LOCAL && now.box.ours && (whole2.length === 2 || stop1)) offerPick(now, whole2, stop1);
+    if (LOCAL) for (const [who, box] of now.cut) if (who === "gpt" || !now.cut.has("gpt")) offerCarry(box, who, now);
     $("ask").disabled = false; if (stopper === mineStop) stopper = null; $("ask").hidden = false; $("askStop").hidden = true; showModel();
     $("chat").append($("passRow"));
     if (!duo) $("chat").scrollTop = $("chat").scrollHeight;   // 답이 둘이면 위의 답부터 읽게 둔다
@@ -2059,16 +2103,17 @@ async function gptState() {
   $("gptWho").textContent = !s ? "모쥐 가 켜지면 쓸 수 있습니다" : s.login ? "" : "질문하면 로그인을 안내합니다"; $("gptTools").hidden = mode !== "gpt" || !!s?.login; $("gptOut").hidden = !s?.login; }
 $("gptOut").onclick = async () => { $("gptOut").disabled = true; await gptCall("logout").catch((e) => alert(`로그아웃하지 못했습니다: ${e.message}`)); gptThread = null; gptKeep({ thread: null, wait: null }); localStorage.removeItem("gpt-used"); $("gptOut").disabled = false; gptState(); gptBook(); };
 /** ChatGPT 를 켜 두었을 때 같은 질문에 모두의 AI 도 답한다. 답은 ChatGPT 의 답 위에 따로 보인다. 여기서 난 오류는 ChatGPT 의 답을 막지 않는다 */
-async function askOurs(v, below, orStop, sig, setLive) {
-  const box = addMsg("모두의 AI에서 응답", ""), out = box.lastChild, view = thinkView(box), body = { message: v, mode: "general", place, client: CLIENT, exaoneKey: myKey(), search: webOn, canSearch: true, quick: true, ours: true };   // quick: 대화만 한다. 스킬이 필요한 말이면 시작하지 않고 need_vm 이 온다
-  box.classList.add("duo", "ours"); below.classList.add("duo"); below.before(box); setLive(view);
+async function askOurs(v, below, orStop, sig, setLive, more) {
+  const box = addMsg("모두의 AI에서 응답", ""), out = box.lastChild, view = thinkView(box), body = { message: v, mode: "general", place, client: CLIENT, exaoneKey: myKey(), search: webOn, canSearch: true, quick: true, ours: true, carry: more };   // quick: 대화만 한다. 스킬이 필요한 말이면 시작하지 않고 need_vm 이 온다
+  box.classList.add("duo", "ours"); below.classList.add("duo"); below.before(box); setLive(view); const now = turn; now.cut.set("ours", box); now.box = { ours: box, gpt: below };
   try {
     let r = { ok: true }, j;
     try { r = await orStop(callBridge("/chat", body, sig)); j = await orStop(r.json()); } catch (e) { if (sig.aborted) throw e; r = { ok: true }; j = await orStop(heldAnswer(sig)); if (!j) throw e; }   // 연결만 끊겼으면 이어서 기다린다
+    if (j.cut) now.ours = j.partial || now.ours; else { now.cut.delete("ours"); if (r.ok && !j.need_vm) now.ours = j.text ?? ""; }
     if (r.ok && j.need_vm) { out.textContent = "스킬을 쓰는 말입니다. ChatGPT 를 끄고 다시 보내면 모두의 AI 가 실행합니다."; return; }
-    nameIt(box, "모두의 AI에서 응답", ourName(j.model)); showText(out, j.text ?? j.error ?? "(빈 응답)"); if (r.ok && j.sources?.length) showSources(out, j.sources);
+    nameIt(box, "모두의 AI에서 응답", ourName(j.model)); if (more && r.ok && !j.cut) showCarried(out, j.text, more, "ours"); else showText(out, j.text ?? j.error ?? "(빈 응답)"); showFrom(out, j.from); if (r.ok && j.sources?.length) showSources(out, j.sources);
     if (!$("gptBox")) showTop(box);
-  } catch (e) { out.textContent = sig.aborted ? "멈췄습니다." : `오류: ${e.message}`; }
+  } catch (e) { showText(out, `${now.ours ? `${now.ours}\n\n` : ""}${sig.aborted ? "멈췄습니다." : `오류: ${e.message}`}`); }
   finally { setLive(null); foldable(out); if (!sig.aborted) await pullSteps(view); view.finish(); }
 }
 /** 이번 답이 쓴 토큰. 모쥐 안의 기록을 읽느라 몇 초 걸려, 답을 먼저 보여 주고 뒤에서 센다 */
@@ -2081,33 +2126,40 @@ async function gptTokens(view, msg) {
 const GPT_QUIET = 600000;   // 아무 소식이 없을 때 기다리는 시간. 느린 휴대폰은 짧은 답도 몇 분 걸리므로 짧게 잡으면 오던 답을 끊는다
 /** web: 브리지가 웹에서 찾은 글을 넣은 질문(ask)과 출처(refs). 찾지 않았으면 비어 있다 */
 async function askGpt(v, answer, view, tell, orStop, sig, web = {}) {
+  const now = turn, carry = web.carry, head = carry?.part ?? "", full = (t) => joinText(head, t);   // head: 멈추기 전에 받은 글
+  const finding = web.find ? callBridge("/chatgpt/find", { client: CLIENT, question: now.q, search: webOn }, sig).then((r) => r.ok ? r.json() : {}).catch(() => ({})) : null;   // 모쥐 가 켜지는 동안에도 찾는다
   const why = await orStop(readyVmSkill(tell)); if (why) { answer.textContent = why; return; }
-  $("tok").textContent = ""; tell("ChatGPT 에 묻는 중…");
-  const { back, ...sent } = web, wait = { v, at: Date.now(), web: { ask: sent.ask, refs: sent.refs } }; if (!back?.r) gptKeep({ wait });
-  const r = back?.r ?? await orStop(gptCall("ask", { text: web.ask ?? v, question: v, thread: gptThread }));   // back: 화면이 닫히기 전에 물은 것. 다시 묻지 않고 그 답을 받는다
+  $("tok").textContent = ""; if (finding) { tell("웹에서 찾는 중…"); const f = await orStop(finding); web = { ...web, find: undefined, ask: f.ask, refs: f.refs }; if (f.refs?.length) view.add({ t: Date.now(), kind: "tool", text: `웹에서 찾은 글 ${f.refs.length}개를 넣었습니다` }); }
+  tell("ChatGPT 에 묻는 중…");
+  const { back, ...sent } = web, wait = { v, at: Date.now(), web: { ask: sent.ask, refs: sent.refs, carry } }; if (!back?.r) gptKeep({ wait });
+  const r = back?.r ?? await orStop(gptCall("ask", { text: web.ask ?? now.q, question: now.q, thread: gptThread, carry: carry && { part: carry.part, other: carry.other } }));   // back: 화면이 닫히기 전에 물은 것. 다시 묻지 않고 그 답을 받는다
   if (!back?.r && !r.need_login) gptKeep({ wait: { ...wait, r } });
-  if (r.need_login) { answer.parentElement.firstChild.firstChild.textContent = "안내"; answer.textContent = "ChatGPT 로그인이 필요합니다."; showGptLogin(v); return; }
-  nameIt(answer.parentElement, "ChatGPT 응답", r.model);
+  if (r.need_login) { answer.parentElement.firstChild.firstChild.textContent = "안내"; answer.textContent = "ChatGPT 로그인이 필요합니다."; showGptLogin(now.q); return; }
+  now.web = { ask: web.ask, refs: web.refs }; now.cut.set("gpt", answer.parentElement);   // 끝까지 받으면 뺀다
+  nameIt(answer.parentElement, "ChatGPT 응답", r.model); showFrom(answer, r.from);
   let seen = 0, j = null, lost = 0, was = "", moved = Date.now();
   sig.addEventListener("abort", () => gptCall("stop").catch(() => {}), { once: true });
-  for (;; await orStop(new Promise((f) => setTimeout(f, 800)))) {
-    try { j = (await orStop(gptCall("state"))).job; lost = 0; } catch (e) { if (sig.aborted || ++lost > 20) throw e; continue; }
+  let sig0, held = false;   // sig0: 지금까지 본 것. 바뀌면 모쥐 가 알린다
+  for (;; await orStop(new Promise((f) => setTimeout(f, held ? 50 : 800)))) {
+    try { const s = await orStop(gptCall("state", { seen: sig0 })); j = s.job; sig0 = s.sig; held = !!s.held; lost = 0; } catch (e) { if (sig.aborted || ++lost > 20) throw e; continue; }
     if (back?.r && (!j || j.id !== r.id)) { tell("모쥐 가 새로 켜져 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, sent); }
-    if (!j || j.id !== r.id) { answer.textContent = "모쥐 가 새로 켜져 답을 받지 못했습니다. 다시 물어봐 주세요."; return; }
+    if (!j || j.id !== r.id) { showText(answer, `${now.gpt ? `${now.gpt}\n\n` : ""}모쥐 가 새로 켜져 답을 끝까지 받지 못했습니다.`); return; }
+    if (j.thread) gptThread = j.thread;   // 멈춰도 같은 대화에서 잇는다
     for (; seen < j.steps.length; seen++) view.add({ t: Date.now(), kind: "tool", text: j.steps[seen] });
-    if (j.text) tell(j.text);
+    if (j.text) tell(now.gpt = full(j.text));
     if (j.done) break;
-    const now = `${j.steps.length} ${j.text}`; if (now !== was) { was = now; moved = Date.now(); } const quiet = Date.now() - moved;
-    if (quiet > GPT_QUIET) { await gptCall("stop").catch(() => {}); answer.textContent = `${j.text ? `${j.text}\n\n` : ""}ChatGPT 가 ${Math.round(quiet / 60000)}분 동안 소식이 없어 멈췄습니다. 인터넷 연결(와이파이, VPN)을 확인하고 다시 물어봐 주세요.`; return; }
+    const news = `${j.steps.length} ${j.text}`; if (news !== was) { was = news; moved = Date.now(); } const quiet = Date.now() - moved;
+    if (quiet > GPT_QUIET) { await gptCall("stop").catch(() => {}); answer.textContent = `${now.gpt ? `${now.gpt}\n\n` : ""}ChatGPT 가 ${Math.round(quiet / 60000)}분 동안 소식이 없어 멈췄습니다. 인터넷 연결(와이파이, VPN)을 확인해 주세요.`; return; }
     if (!j.text && quiet > 45000) tell(`ChatGPT 의 답을 기다리는 중… ${Math.floor(quiet / 1000)}초\n휴대폰이 느리면 몇 분 걸릴 수 있습니다. 인터넷이 끊겼으면 멈추고 다시 물어봐 주세요.`);
   }
   if (gptThread && /no rollout found|thread\/resume failed/i.test(j.error ?? "")) { gptThread = null; tell("모쥐 가 새로 켜져 앞 대화를 잊었습니다. 새 대화로 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, web); }
   if (gptLoginBad(j.error) && (await orStop(gptCall("renew").catch(() => ({})))).again) { tell("로그인을 확인하고 다시 묻는 중…"); return askGpt(v, answer, view, tell, orStop, sig, sent); }
   if (/model is not supported/i.test(j.error ?? "")) { const { model: m, why } = await orStop(gptCall("model", { error: j.error }).catch(() => ({}))); if (why) j.error = why; if (m) { tell(`이 계정에서 쓸 수 있는 모델(${m})로 바꿔 다시 묻는 중…`); return askGpt(v, answer, view, tell, orStop, sig, web); } }
+  if (gptLoginBad(j.error) || (!j.error && j.text)) now.cut.delete("gpt"); now.why = j.error;
   gptThread = j.thread ?? gptThread; if (j.text) gptTokens(view, answer.parentElement);
-  showText(answer, j.error ? `${j.text ? `${j.text}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text || "(빈 응답)");
-  if (web.refs?.length && j.text && !j.error) { const used = new Set([...j.text.matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)].flatMap((m) => m[1].split(",").map(Number))), all = web.refs.map((r, i) => ({ n: i + 1, ...r })), hit = all.filter((r) => used.has(r.n)); showSources(answer, hit.length ? hit : all.slice(0, 3)); }
-  if (gptLoginBad(j.error)) showGptLogin(v, true);
+  if (carry && !j.error && j.text) showCarried(answer, full(j.text), carry, "gpt"); else showText(answer, j.error ? `${now.gpt ? `${now.gpt}\n\n` : ""}ChatGPT 오류: ${j.error}` : j.text ? full(j.text) : `${now.gpt ? `${now.gpt}\n\n` : ""}(빈 응답)`);
+  if (web.refs?.length && j.text && !j.error) { const used = new Set([...full(j.text).matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)].flatMap((m) => m[1].split(",").map(Number))), all = web.refs.map((r, i) => ({ n: i + 1, ...r })), hit = all.filter((r) => used.has(r.n)); showSources(answer, hit.length ? hit : all.slice(0, 3)); }
+  if (gptLoginBad(j.error)) showGptLogin(now.q, true);
 }
 /** Codex 가 로그인을 쓸 수 없다고 하는 오류인가 */
 const gptLoginBad = (e) => /access token could not be refreshed|refresh token|please (log ?in|sign in)|log out and sign in|not logged in|401 unauthorized/i.test(e ?? "");

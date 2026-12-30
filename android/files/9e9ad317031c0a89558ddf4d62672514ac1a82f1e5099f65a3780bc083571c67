@@ -1,0 +1,13 @@
+// 두 AI 가 같은 질문을 동시에 받으면 웹 검색은 한 번만 하고 결과를 나눠 쓴다
+/** run(key, find, gone): 같은 key 의 검색이 하고 있거나 keep 안에 끝났으면 그것을 쓴다. find(stop) 의 stop() 은 기다리는 쪽이 모두 떠났을 때만 참이다 */
+export function shareFind({ keep = 60000, now = Date.now } = {}) {
+  const all = new Map();
+  return (key, find, gone = () => false) => {
+    for (const [k, x] of all) if (x.done !== null && now() - x.done > keep) all.delete(k);
+    let x = all.get(key); if (x && x.done === null && x.gone.every((g) => g())) x = null;   // 앞의 것은 모두 떠나 멈추는 중이다
+    if (x) { x.gone.push(gone); return x.p; }
+    x = { gone: [gone], done: null }; all.set(key, x); const drop = () => { if (all.get(key) === x) all.delete(key); };
+    x.p = Promise.resolve().then(() => find(() => x.gone.every((g) => g()))).then((r) => { x.done = now(); if (!r?.some((f) => f.items?.length || f.top)) drop(); return r; }, (e) => { drop(); throw e; });   // 못 찾은 것은 두지 않는다
+    return x.p;
+  };
+}

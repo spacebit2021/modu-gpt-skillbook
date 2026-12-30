@@ -1,5 +1,5 @@
 // 라우터가 흘려 보내는 답(SSE)을 읽는다. 쓰는 동안 몇 토큰인지와 생각한 글을 바로 알린다
-/** res: fetch 의 답. onTokens({ tokens, exact }): 지금까지의 응답 토큰(끝에 정확한 값), onThought(글): 생각이 한 토막 모일 때마다, onData(): 무엇이든 올 때마다. 답의 글을 돌려준다 */
+/** res: fetch 의 답. onTokens({ tokens, exact }): 지금까지의 응답 토큰(끝에 정확한 값), onThought(글): 생각이 한 토막 모일 때마다, onData(): 무엇이든 올 때마다. 답의 글을 돌려준다. 도중에 끊기면 오류의 partial 에 받은 데까지 넣는다 */
 export async function readStream(res, { onTokens = () => {}, onThought = () => {}, onData = () => {} } = {}) {
   const dec = new TextDecoder(); let rest = "", text = "", hold = "", chars = 0, last = 0, fail = null;
   const flush = (all) => { const cut = all ? hold.length : hold.length > 400 ? Math.max(hold.lastIndexOf("\n"), hold.lastIndexOf(". ") + 1) : 0; if (cut > 0) { const t = hold.slice(0, cut).trim(); hold = hold.slice(cut); if (t) onThought(t); } };
@@ -12,6 +12,6 @@ export async function readStream(res, { onTokens = () => {}, onThought = () => {
     chars += think.length + say.length; const n = Math.round(chars / 3);
     if (j.usage?.completion_tokens) onTokens({ tokens: j.usage.completion_tokens, exact: true }); else if (n - last >= 5) onTokens({ tokens: last = n, exact: false });
   };
-  for await (const b of res.body) { onData(); rest += dec.decode(b, { stream: true }); const ls = rest.split("\n"); rest = ls.pop(); for (const l of ls) line(l.trim()); }
-  line(rest.trim()); flush(true); if (fail) throw new Error(fail); return text;
+  try { for await (const b of res.body) { onData(); rest += dec.decode(b, { stream: true }); const ls = rest.split("\n"); rest = ls.pop(); for (const l of ls) line(l.trim()); } } catch (e) { const x = e instanceof Error ? e : new Error(String(e)); x.partial = text; throw x; }
+  line(rest.trim()); flush(true); if (fail) throw Object.assign(new Error(fail), { partial: text }); return text;
 }

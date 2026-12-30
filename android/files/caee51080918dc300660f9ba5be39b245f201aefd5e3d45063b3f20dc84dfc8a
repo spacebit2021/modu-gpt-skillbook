@@ -1,0 +1,50 @@
+// 모쥐 안의 Codex 를 켜 둔 채 쓰는 도우미(codex-keep.mjs)를 넣고, 질문을 그쪽으로 보낸다. 넣지 못하면 전처럼 중계(vm-relay.mjs)로 묻는다
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const KEEP = readFileSync(new URL("./codex-keep.mjs", import.meta.url), "utf8").replaceAll("\r\n", "\n"), AGAIN = 120000, LATE = /timeout|aborted|시간 초과/i;
+export const MARK = createHash("sha256").update(KEEP).digest("hex");   // 지금 코드의 지문
+/** 모쥐 안에서 도우미를 켜는 명령. 느린 모쥐 에서는 프로그램 하나 켜는 데도 1초쯤 걸리므로 꼭 필요한 것만 부른다 */
+export const keepCommand = () => `D=~/.modu-relay; [ -d $D ] || mkdir -p $D; printf %s ${Buffer.from(KEEP).toString("base64")} | base64 -d > $D/keep.mjs && { $(command -v setsid) nohup node $D/keep.mjs > $D/keep.log 2>&1 < /dev/null & }; sleep 1`;
+/** slow(vm, op, body): 중계. fast(vm, op, body): 도우미. start(vm): 도우미를 넣는다. config(vm, model): 중계로 물을 때 쓸 Codex 설정을 적는다 */
+export function codexFast({ slow, fast, start, config, waitMs = 100000, muteMs = 35000, every = 1000, now = Date.now }) {
+  const vms = new Map(), of = (vm) => { const k = String(vm); if (!vms.has(k)) vms.set(k, { up: false, busy: false, login: false, lost: 0, model: null, bad: -Infinity, mute: false }); return vms.get(k); };
+  const reset = (vm, w) => w.up ? fast(vm, "reset").catch(() => { w.up = false; }) : null;
+  /** 켜져 있는 도우미를 데운다. 스냅샷에 든 도우미가 예전 것이면 먼저 새 코드로 바꾼다 (4099 로 바로 보내므로 /api/pty 를 기다리지 않는다) */
+  async function warm(vm, model) {
+    const ask = () => fast(vm, "warm", { model, v: MARK }); if (!(await ask()).old) return;
+    await fast(vm, "swap", { code: KEEP });
+    for (const end = now() + muteMs; ;) { await new Promise((f) => setTimeout(f, every)); let s = null; try { s = await ask(); } catch { /* 바뀌는 중이다 */ } if (s && !s.old) return; if (now() >= end) throw new Error("도우미가 새 코드로 바뀌지 않습니다"); }
+  }
+  /** 질문 앞에 부른다. 도우미가 켜져 있게 하고 쓸 모델을 정한다 */
+  async function prepare(vm, model) {
+    const w = of(vm); w.model = model;
+    if (!w.up) try { await warm(vm, model); w.up = true; w.lost = 0; } catch { /* 아직 없다. 늦게 켜졌으면 여기서 찾는다 */ }
+    if (!w.up && now() - w.bad > AGAIN) {
+      // 바쁜 모쥐 는 켜라는 말에 늦게 답하지만 하던 일은 끝까지 한다. 그래서 답이 아니라 켜졌는지를 본다.
+      // 켜라는 말에 답하면 waitMs, 답이 없으면 muteMs 까지만 기다린다
+      const again = w.mute, from = now(); let refused = null, told = false; w.bad = from;
+      const began = start(vm).then(() => { told = true; w.mute = false; }, (e) => { if (!LATE.test(e.message)) refused = e; });
+      if (again) return false;   // 지난번에 끝내 답이 없었다. 다시 시켜만 두고 이번 질문은 중계로 묻는다. 켜지면 다음 질문이 찾는다
+      try {
+        await Promise.race([began, new Promise((f) => setTimeout(f, every * 10).unref?.())]);
+        for (;;) { if (refused) throw refused; try { await warm(vm, model); break; } catch (e) { if (now() - from >= (told ? waitMs : muteMs)) throw e; } await new Promise((f) => setTimeout(f, every)); }
+        w.up = true; w.lost = 0; w.bad = -Infinity;
+      } catch (e) { w.bad = now(); w.mute = !told && !refused; console.error("Codex 를 켜 두지 못해 질문마다 새로 켭니다:", e.message); }
+    }
+    if (w.up) { w.mute = false; return true; }
+    return w.mute ? false : config(vm, model);   // 설정도 같은 길로 적는다. 답이 없는 길을 또 기다리지 않는다
+  }
+  async function call(vm, op, body) {
+    const w = of(vm);
+    if (op === "login" || op === "logout" || (op === "auth" && body)) { w.login = op === "login"; w.busy = false; const r = await slow(vm, op, body); await reset(vm, w); return r; }
+    if (op === "cancel" || op === "auth") return slow(vm, op, body);
+    if (w.up && op === "ask") { const r = await fast(vm, op, { ...body, model: w.model }); w.busy = true; return r; }
+    if (w.up && !w.login) {
+      try { const s = await fast(vm, op, body); w.lost = 0; if (s.job?.done !== false) w.busy = false; return s; }
+      catch (e) { if (w.busy && ++w.lost < 5) throw e; w.up = w.busy = false; }   // 답하는 중이면 잠깐 바쁜 것일 수 있다. 아니면 모쥐 가 새로 켜진 것이다
+    }
+    const s = await slow(vm, op, body); if (w.login && s.login && !s.waiting) w.login = false; return s;
+  }
+  return { call, prepare };
+}
