@@ -3,8 +3,9 @@
 // 중계(vm-relay.mjs)는 스냅샷에 들어 있어 고칠 수 없으므로 따로 둔다. 로그인은 그대로 중계가 한다
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { getPriority, setPriority } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** 쓰지 않는 기능을 끈 설정. 사용자가 직접 만든 설정은 건드리지 않는다. 셸로 적으면 느린 모쥐 에서 몇 초가 걸려 여기서 적는다 */
@@ -12,14 +13,27 @@ export function lean(home) {
   const f = `${home}/config.toml`; let was = ""; try { was = readFileSync(f, "utf8"); } catch { /* 아직 없다 */ }
   if (!was || was.startsWith("# modu")) writeFileSync(f, "# modu\n[analytics]\nenabled = false\n[features]\nplugins = false\nremote_plugin = false\napps = false\n");
 }
+/** 모쥐 의 서버(opencode)는 켜진 뒤와 질문마다 한동안 스스로 바쁘다. CPU 가 하나라 Codex 와 겹치면 답이 늦으므로, 겹칠 때만 양보하게 순서를 낮춘다. 혼자 돌 때의 빠르기는 같다.
+ *  우선순위는 스레드마다 따로다. 새 스레드는 만든 스레드의 것을 물려받는다 */
+export function yieldTo(name = "opencode", proc = "/proc", os = { getPriority, setPriority }) {
+  const ls = (d) => { try { return readdirSync(d).filter((x) => /^\d+$/.test(x)); } catch { return []; } }, to = Math.min(19, os.getPriority() + 10);
+  for (const d of ls(proc)) try { if (readFileSync(`${proc}/${d}/comm`, "utf8").trim() !== name) continue; for (const t of ls(`${proc}/${d}/task`)) if (os.getPriority(+t) < to) os.setPriority(+t, to); } catch { /* 그 사이 끝났다 */ }
+}
 export function keeper({ bin = "/usr/local/bin/codex", home = `${process.env.HOME}/.codex`, work = `${process.env.HOME}/work`, args = ["app-server"] } = {}) {
   let srv = null, job = null, n = 0;   // 질문의 번호는 물은 때로 정한다. 중계의 번호(1, 2, …)나 다시 켠 모쥐 의 번호와 겹치지 않는다. 스냅샷에 켜진 채 들어 있으므로 켤 때 정하면 늘 같아진다
   const auth = () => { try { return readFileSync(`${home}/auth.json`, "utf8"); } catch { return null; } };
+  const markOf = () => { const a = auth(); return a && createHash("sha256").update(a).digest("hex"); };
+  /** 켜져 있는 Codex 에게 바뀐 로그인을 다시 읽게 한다. 새로 켜면 휴대폰에서는 20초가 넘게 걸린다. 읽지 못하면 새로 켠다 */
+  function login(s) {
+    const m = markOf(); if (!m || s.mark === m) return; s.mark = m; s.spare = null; s.relog = true;
+    s.ready = s.ready.then(() => s.rpc("app/list", { forceRefetch: true })).then(() => s.rpc("account/read", { refreshToken: false })).then((r) => { if (!r?.account) throw new Error("로그인을 다시 읽지 못했습니다"); });
+    s.ready.catch(() => { if (srv === s) srv = null; s.p.kill(); });
+  }
   const fail = (j, why) => { if (j && !j.done) { j.done = true; j.error = j.stopped ? "멈췄습니다" : String(why).slice(0, 600); } };
   /** 켜져 있으면 그것을, 아니면 새로 켠다 */
   function up() {
     if (srv) return srv; mkdirSync(home, { recursive: true, mode: 0o700 }); mkdirSync(work, { recursive: true }); lean(home);
-    const p = spawn(bin, args, { cwd: work, env: { ...process.env, CODEX_HOME: home }, stdio: ["pipe", "pipe", "pipe"] }), s = { p, wait: new Map(), open: new Set(), dead: new Set(), spare: null, id: 0, err: "" }; let rest = "";
+    const p = spawn(bin, args, { cwd: work, env: { ...process.env, CODEX_HOME: home }, stdio: ["pipe", "pipe", "pipe"] }), s = { p, wait: new Map(), open: new Set(), dead: new Set(), spare: null, id: 0, err: "", mark: markOf(), risen: false }; let rest = "";
     const gone = (why) => { if (srv === s) srv = null; for (const w of s.wait.values()) w.bad(new Error(why)); s.wait.clear(); if (job?.srv === s) fail(job, why); };
     s.write = (m) => p.stdin.write(JSON.stringify(m) + "\n");
     s.rpc = (method, params) => new Promise((ok, bad) => { const id = ++s.id; s.wait.set(id, { ok, bad }); s.write({ id, method, params }); });
@@ -46,7 +60,7 @@ export function keeper({ bin = "/usr/local/bin/codex", home = `${process.env.HOM
   const how = (model) => ({ cwd: work, approvalPolicy: "never", sandbox: "workspace-write", ...(model && { model }) });
   const fresh = (s, model) => s.ready.then(() => s.rpc("thread/start", how(model)));
   async function turn(j, text, thread, model) {
-    const s = j.srv; await s.ready; if (j.done) return;
+    let s = j.srv; try { await s.ready; } catch (e) { if (j.done || !s.relog) throw e; s = j.srv = up(); await s.ready; } if (j.done) return;
     if (thread && s.open.has(thread)) j.thread = thread;
     else { const got = !thread && s.spare?.model === (model ?? null) ? s.spare.p : null; if (got) s.spare = null;
       const r = await (thread ? s.rpc("thread/resume", { threadId: thread, ...how(model) }) : got ? got.catch(() => fresh(s, model)) : fresh(s, model)); j.thread = r.thread.id; s.open.add(j.thread); }
@@ -61,15 +75,19 @@ export function keeper({ bin = "/usr/local/bin/codex", home = `${process.env.HOM
   });
   const ops = {
     async state({ wait = 0, seen } = {}) { if (wait > 0 && seen && job && !job.done) { await hold(Math.min(wait, 10000), seen); return { ...ops.now(), held: true }; } return ops.now(); },
-    now() { const a = auth(); return { here: existsSync(bin), login: !!a, mark: a && createHash("sha256").update(a).digest("hex"), device: null, waiting: false, failed: null, warm: !!srv, sig: sigOf(), job: job && { id: job.id, done: job.done, text: job.text, steps: job.steps, thread: job.thread, error: job.error, used: job.used } }; },
+    now() { const a = auth(); return { here: existsSync(bin), login: !!a, mark: markOf(), risen: !!srv?.risen, device: null, waiting: false, failed: null, warm: !!srv, sig: sigOf(), job: job && { id: job.id, done: job.done, text: job.text, steps: job.steps, thread: job.thread, error: job.error, used: job.used } }; },
     /** 미리 켜고 빈 대화도 하나 만들어 둔다. 첫 질문이 기다리지 않는다 */
-    warm({ model = null } = {}) { if (auth()) { const s = up(); if (!s.spare && !s.open.size) { s.spare = { model, p: fresh(s, model) }; s.spare.p.catch(() => {}); } } return ops.now(); },
+    warm({ model = null } = {}) { yieldTo(); if (auth()) { const s = up(); login(s); if (!s.spare && !s.open.size) { s.spare = { model, p: fresh(s, model) }; s.spare.p.catch(() => {}); } } return ops.now(); },
     ask({ text, thread, model }) {
       if (job && !job.done) throw new Error("아직 앞의 질문에 답하는 중입니다");
-      const j = job = { id: n = Math.max(n + 1, Date.now()), srv: up(), done: false, text: "", steps: [], thread: null, error: null };
+      yieldTo(); login(up()); const j = job = { id: n = Math.max(n + 1, Date.now()), srv: up(), done: false, text: "", steps: [], thread: null, error: null };
       turn(j, String(text), /^[0-9a-f-]{36}$/.test(thread ?? "") ? thread : null, model).catch((e) => fail(j, e.message)); return { id: j.id };
     },
     stop() { if (job && !job.done) { const j = job; j.stopped = true; cut(j); fail(j, "멈췄습니다"); } return ops.now(); },
+    /** 로그인 없이 켜 둔다. 이 기기에만 두는 스냅샷(app/node/mine.mjs)을 이 상태로 저장한다. 처음 하는 일도 한 번 시켜 둔다 */
+    rise() { if (auth()) return ops.now(); yieldTo(); const s = up(); s.first ??= fresh(s, null).catch(() => {}).then(() => { s.risen = true; }); return ops.now(); },
+    /** 같은 로그인이라도 다음 질문 때 다시 읽는다 */
+    relog() { if (srv) srv.mark = ""; return ops.now(); },
     /** 계정이 바뀌었다. 다음 질문 때 새로 켠다 */
     reset() { ops.stop(); const s = srv; srv = null; s?.p.kill(); return ops.now(); },
   };
@@ -82,8 +100,8 @@ export const serve = (ops) => http.createServer((req, res) => {
 });
 /** 스냅샷에 켜진 채 든 도우미가 예전 것이면 새 코드로 바뀐다. v: 이 코드의 지문. 답하는 중에는 바꾸지 않는다 */
 export function swaps(ops, file, go) {
-  const v = createHash("sha256").update(readFileSync(file)).digest("hex"), job = () => ops.now().job, { now, warm } = ops; ops.now = () => ({ ...now(), v });
-  ops.warm = (b = {}) => b.v && b.v !== v && (!job() || job().done) ? { ...ops.now(), old: true } : warm(b);   // 바뀔 도우미는 데우지 않는다
+  const v = createHash("sha256").update(readFileSync(file)).digest("hex"), job = () => ops.now().job, { now, warm, rise } = ops, old = (b) => b.v && b.v !== v && (!job() || job().done); ops.now = () => ({ ...now(), v });
+  ops.warm = (b = {}) => old(b) ? { ...ops.now(), old: true } : warm(b); ops.rise = (b = {}) => old(b) ? { ...ops.now(), old: true } : rise();   // 바뀔 도우미는 데우지 않는다
   ops.swap = ({ code } = {}) => { const s = ops.now(); if (job() && !job().done) throw new Error("답하는 중입니다"); if (typeof code !== "string" || !code) throw new Error("코드가 없습니다"); ops.reset(); writeFileSync(file, code); setTimeout(go, 100); return s; };
   return ops;
 }

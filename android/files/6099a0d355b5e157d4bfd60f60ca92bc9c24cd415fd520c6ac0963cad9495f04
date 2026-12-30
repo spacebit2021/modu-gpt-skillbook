@@ -11,8 +11,9 @@ export function codexFast({ slow, fast, start, config, waitMs = 100000, muteMs =
   const vms = new Map(), of = (vm) => { const k = String(vm); if (!vms.has(k)) vms.set(k, { up: false, busy: false, login: false, lost: 0, model: null, bad: -Infinity, mute: false }); return vms.get(k); };
   const reset = (vm, w) => w.up ? fast(vm, "reset").catch(() => { w.up = false; }) : null;
   /** 켜져 있는 도우미를 데운다. 스냅샷에 든 도우미가 예전 것이면 먼저 새 코드로 바꾼다 (4099 로 바로 보내므로 /api/pty 를 기다리지 않는다) */
-  async function warm(vm, model) {
-    const ask = () => fast(vm, "warm", { model, v: MARK }); if (!(await ask()).old) return;
+  async function warm(vm, model, op = "warm") {
+    const ask = () => fast(vm, op, { model, v: MARK }).catch((e) => { if (op !== "warm" && /모르는 요청/.test(e.message)) return { old: true }; throw e; });   // 모르는 말이면 예전 도우미다
+    if (!(await ask()).old) return;
     await fast(vm, "swap", { code: KEEP });
     for (const end = now() + muteMs; ;) { await new Promise((f) => setTimeout(f, every)); let s = null; try { s = await ask(); } catch { /* 바뀌는 중이다 */ } if (s && !s.old) return; if (now() >= end) throw new Error("도우미가 새 코드로 바뀌지 않습니다"); }
   }
@@ -35,9 +36,13 @@ export function codexFast({ slow, fast, start, config, waitMs = 100000, muteMs =
     if (w.up) { w.mute = false; return true; }
     return w.mute ? false : config(vm, model);   // 설정도 같은 길로 적는다. 답이 없는 길을 또 기다리지 않는다
   }
+  /** 로그인 없이 Codex 를 켜고, 다 켜질 때까지 기다린다 (기기에 두는 스냅샷을 저장하기 전에) */
+  async function rise(vm, ms = 80000) {
+    const end = now() + ms; await warm(vm, null, "rise"); for (;;) { const s = await fast(vm, "rise", { v: MARK }); if (s.login) throw new Error("ChatGPT 를 이미 쓰고 있습니다"); if (s.risen) return; if (now() >= end) throw new Error("Codex 가 제때 켜지지 않았습니다"); await new Promise((f) => setTimeout(f, every)); }
+  }
   async function call(vm, op, body) {
     const w = of(vm);
-    if (op === "login" || op === "logout" || (op === "auth" && body)) { w.login = op === "login"; w.busy = false; const r = await slow(vm, op, body); await reset(vm, w); return r; }
+    if (op === "login" || op === "logout" || (op === "auth" && body)) { w.login = op === "login"; w.busy = false; const r = await slow(vm, op, body); if (op !== "auth" || !w.up || !await fast(vm, "relog").then(() => true, () => false)) await reset(vm, w); return r; }
     if (op === "cancel" || op === "auth") return slow(vm, op, body);
     if (w.up && op === "ask") { const r = await fast(vm, op, { ...body, model: w.model }); w.busy = true; return r; }
     if (w.up && !w.login) {
@@ -46,5 +51,5 @@ export function codexFast({ slow, fast, start, config, waitMs = 100000, muteMs =
     }
     const s = await slow(vm, op, body); if (w.login && s.login && !s.waiting) w.login = false; return s;
   }
-  return { call, prepare };
+  return { call, prepare, rise };
 }

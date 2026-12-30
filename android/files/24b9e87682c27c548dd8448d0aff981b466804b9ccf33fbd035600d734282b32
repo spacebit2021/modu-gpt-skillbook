@@ -1,0 +1,13 @@
+// 앱의 모쥐 가 이 기기에 둘 스냅샷(app/node/mine.mjs)을 저장하는 동안 ChatGPT 의 일을 세워 둔다. 로그인이 스냅샷에 들어가지 않게 한다.
+// 사용자가 물으면(free) 저장보다 질문이 먼저다: 바로 열고, 그 저장은 버리게 한다
+export function mineHold(ms = 100000) {
+  let h = null; const free = () => { const was = h; h = null; if (was) { clearTimeout(was.t); was.open(); } return !!was; };
+  return {
+    start() { free(); let open; const p = new Promise((f) => { open = f; }), t = setTimeout(() => { if (h?.p === p) free(); }, ms); t.unref?.(); h = { p, open, t }; },
+    /** 저장하는 동안이면 끝날 때까지 기다린다 */
+    wait: () => h?.p,
+    on: () => !!h,
+    /** 연다. 끝까지 닫혀 있었으면 true */
+    free,
+  };
+}

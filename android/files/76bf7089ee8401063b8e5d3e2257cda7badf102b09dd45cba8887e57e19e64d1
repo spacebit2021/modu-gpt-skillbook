@@ -16,6 +16,7 @@ import { leanCommand, gptPrompt, gptQuery } from "./gpt-web.mjs";
 import { shareFind } from "./share-find.mjs";
 import { makeTalk } from "./talk.mjs";
 import { makePickCount } from "./pick-count.mjs";
+import { mineHold } from "./mine-hold.mjs";
 import { codexFast, keepCommand } from "./codex-fast.mjs";
 import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -299,7 +300,8 @@ const gptUsed = makeGptUsed({ fetchVm: (vm) => vmFetch(vm), write: async ({ inpu
   await mkdir(dirname(DECISIONS), { recursive: true });
   await appendFile(DECISIONS, JSON.stringify({ at: new Date().toISOString(), route: "chatgpt", status: 200, model: "chatgpt", usage: { prompt_tokens: input, completion_tokens: output } }) + "\n");
 } });
-const codexOp = (port, ms) => async (vm, op, body) => { const r = await vmFetch(vm, port)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; };
+const hold = mineHold();
+const codexOp = (port, ms) => async (vm, op, body) => { if (op !== "rise" && op !== "swap") await hold.wait(); const r = await vmFetch(vm, port)(`/codex/${op}`, { method: "POST", body: body ? JSON.stringify(body) : null, ms }), j = await r.json(); if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`); return j; };
 const fastGpt = codexFast({ slow: codexOp(4096, 60000), fast: codexOp(4099, 30000), config: leanCodex, start: (vm) => serveAt(vm ?? true, "POST", "/api/pty", { command: "/bin/sh", args: ["-c", keepCommand()], title: "codex" }, 60000) });
 const gpt = chatgpt({ prepare: fastGpt.prepare, onDone: gptUsed.done, file: process.env.WCPU_KEY_FILE ? join(dirname(process.env.WCPU_KEY_FILE), "my-chatgpt.env") : join(UI, "my-chatgpt.env"), call: fastGpt.call });
 /** 로그인해 둔 기기면 모쥐 가 켜지는 대로 Codex 를 켜 둔다. 첫 질문이 기다리지 않는다 */
@@ -1273,7 +1275,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/chatgpt/step" && req.method === "POST") {
       if (!isLocal(req) || req.headers.origin || !samePass(req.headers["x-step"])) return send(res, 403, { error: "허용되지 않은 요청" });
       if (isChild(await ageNow())) return send(res, 403, { error: NO_GPT });
-      const j = await readJson(req), stop = new AbortController(); res.on("close", () => stop.abort());
+      const j = await readJson(req), stop = new AbortController(); res.on("close", () => stop.abort()); hold.free();
       try { return send(res, 200, { text: await gpt.step(null, String(j.text ?? ""), stop.signal) }); } catch (e) { return res.destroyed ? undefined : send(res, 502, { error: e.message }); }
     }
     // ChatGPT(VM 의 Codex): 사용자의 계정으로 묻는 길이라 이 기기의 우리 화면에서만 된다
@@ -1285,6 +1287,7 @@ createServer(async (req, res) => {
       const age = ["ask", "find", "login"].includes(op) ? await ageNow() : null; if (age && !mayUse(age)) return send(res, 403, { error: NEED_AGE, need_age: true }); if (isChild(age)) return send(res, 403, { error: NO_GPT });
       if (op === "find") { const q = String(j.question ?? ""); if (unsafe(q)) return send(res, 200, {}); const p = await findForGpt(req, String(j.client ?? ""), q, j.search, () => res.destroyed); return res.destroyed ? undefined : send(res, 200, p ?? {}); }   // 모두의 AI 는 이것을 기다리지 않고 먼저 시작한다
       if (!vm) return send(res, 409, { error: NO_VM });
+      if (op === "ask" || op === "login") hold.free();   // 스냅샷 저장보다 사용자의 일이 먼저다
       if (op === "ask") { const why = unsafe(j.question ?? j.text); if (why) return send(res, 422, { error: SAY[why] }); }
       const more = op === "ask" ? readCarry(j.carry) : null; if (more) j.text = carryPrompt(String(j.text ?? ""), more);   // 멈춘 답을 이어 쓴다
       const lost = op === "ask" && !more ? talk.missed(isLocal(req) ? "local" : visitor(req), askedAs(j.question)) : ""; const from = lost ? talk.from(isLocal(req) ? "local" : visitor(req), askedAs(j.question), "gpt") : null; if (lost) j.text = `${lost}\n\n[지금 질문]\n${j.text}`;   // ChatGPT 가 답하지 못한 질문은 모두의 AI 의 답으로 잇는다
@@ -1636,6 +1639,13 @@ createServer(async (req, res) => {
       const { from, commands, text } = await readJson(req), t = cpuTab(from); t.ran.push({ commands, text: String(text ?? "") }); t.out = `${t.out}\n$ ${commands.join("\n$ ")}\n${String(text ?? "").replace(ANSI, "")}`.slice(-20000); return send(res, 200, { ok: true });
     }
     if (url.pathname === "/vm/results" && req.method === "POST") { if (!fromPage(req)) return send(res, 403, { error: "대화창에서만 볼 수 있습니다" }); return send(res, 200, { ran: cpuTab((await readJson(req)).client).ran.splice(0) }); }
+    // 앱의 모쥐: Codex 를 로그인 없이 켜 둔 상태를 이 기기에 저장한다 (app/node/mine.mjs). hold: 로그인을 막는다, rise: Codex 를 켠다, done: 끝났다
+    if (url.pathname === "/vm/mine" && req.method === "POST") {
+      if (!fromPage(req) || !req.headers["x-modu-g"]) return send(res, 403, { error: "앱의 모쥐 만 할 수 있습니다" });
+      const { step, client } = await readJson(req); if (step === "hold") { hold.start(); return send(res, 200, { ok: true }); } if (step !== "rise") return send(res, 200, { ok: hold.free() });
+      const vm = myVm(client); if (!vm || !hold.on()) return send(res, 409, { error: "지금은 저장할 수 없습니다" });
+      try { await fastGpt.rise(vm); const left = await serveAt(vm, "GET", "/api/session", undefined, 20000); if (left?.data?.length) throw new Error("모쥐 를 이미 쓰고 있습니다"); return send(res, 200, { ok: hold.on() }); } catch (e) { return send(res, 200, { ok: false, why: e.message }); }
+    }
     // 스냅샷: 입력 대기 지점의 상태 한 파일 (boot-wcpu/snapshots/unkernel.snap)
     if (url.pathname === "/snapshot" && req.method === "GET") {
       // 파일이 몇 GB 일 수 있어서 통째로 읽지 않고 흘려보낸다
