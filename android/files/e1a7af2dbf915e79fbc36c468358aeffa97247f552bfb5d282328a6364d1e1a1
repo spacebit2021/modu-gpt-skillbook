@@ -695,9 +695,16 @@ const term = (text) => { const t = hideEngine(text); if (t) tFeed(t); };
 termReset();
 // hold(ms): 이 시간 동안은 워커의 상태 갱신이 메시지를 덮어쓰지 않는다
 let statusHoldUntil = 0;
+/* 오늘 쓴 토큰을 누르면 전체 수를 크게 보인다. 휴대폰의 좁은 줄에서는 숫자가 잘린다 */
+const drawToday = () => { const e = $("todayN"); if (e) e.textContent = todayTokens === null ? "아직 세지 못했습니다" : `${todayTokens.toLocaleString("ko-KR")}개`; };
+if (LITE) {
+  const s = $("status"), open = async () => { drawToday(); if (!$("todayDlg").open) $("todayDlg").showModal(); await showTotal(); drawToday(); };
+  s.tabIndex = 0; s.setAttribute("role", "button"); s.setAttribute("aria-haspopup", "dialog"); s.title = "누르면 오늘 쓴 토큰 수를 크게 보여 줍니다"; s.style.cursor = "pointer";
+  s.onclick = open; s.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+}
 const showToday = (n) => { $("status").textContent = `오늘 쓴 토큰 ${n.toLocaleString("ko-KR")}`; };
 // 오늘 쓴 수는 줄지 않는다: 어림한 수가 조금 컸으면 정확한 수가 따라올 때까지 그대로 둔다. 날이 바뀌면 처음부터 센다
-let todayDay = ""; const setToday = (n) => { if (n == null) return; const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); todayTokens = d === todayDay ? Math.max(todayTokens ?? 0, n) : n; todayDay = d; };
+let todayDay = ""; const setToday = (n) => { if (n == null) return; const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); todayTokens = d === todayDay ? Math.max(todayTokens ?? 0, n) : n; todayDay = d; drawToday(); };
 let idle = LITE, todayTokens = null;   // 127.0.0.1 화면은 "입력 대기 · 총 준비 시간" 자리에 오늘 쓴 토큰을 보여 준다
 const setStatus = (s, hold = 0) => {
   idle = s.startsWith("입력 대기") || (LITE && /모쥐|스냅샷|스킬|부팅|디스크/.test(s)); if (LITE && idle) s = todayTokens === null ? "" : `오늘 쓴 토큰 ${todayTokens.toLocaleString("ko-KR")}`;
@@ -2723,6 +2730,12 @@ if (LOCAL && kept) postJson("/chat/held", { client: CLIENT }).then((j) => { if (
 // 돌아왔을 때 모쥐 가 새로 켜져 있으면 Codex 를 미리 켜 둔다
 document.addEventListener("visibilitychange", () => { if (!document.hidden && mode === "gpt" && !$("ask").disabled) gptState(); });
 </script>
+<dialog id="todayDlg" aria-labelledby="todayTitle" style="width:min(360px,90vw);font-size:18px;text-align:center">
+  <h3 id="todayTitle" style="margin:4px 0">오늘 쓴 토큰</h3>
+  <p id="todayN" role="status" style="font-size:34px;font-weight:700;margin:12px 0"></p>
+  <p>모두의 AI 와 ChatGPT 를 더한 수입니다. 밤 12시에 다시 0부터 셉니다.</p>
+  <form method="dialog"><button style="min-height:48px;min-width:120px;font-size:18px">닫기</button></form>
+</dialog>
 <dialog id="mirror" aria-labelledby="mirrorTitle">
   <div class="mirrorHead"><h2 id="mirrorTitle"></h2><button id="mirrorX" class="gray" type="button">✕ 대화창으로</button></div>
   <p class="about" id="mirrorAbout" hidden></p>
