@@ -1,0 +1,58 @@
+// 모쥐 안의 모쥐코드 (code/, Rust). 모쥐 메뉴의 버튼이 모쥐 터미널에 아래 명령을 넣는다:  curl -s http://192.0.2.1:8791/code | sh
+// 스냅샷과 디스크 그림을 바꾸지 않고, 처음 쓸 때 이 PC 의 관문에서 받는다. 모두GPT 는 관문의 라우터로 묻고(열쇠는 모쥐 에 넣지 않는다), ChatGPT 는 모쥐 에 든 Codex 를 쓴다
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { sessionOf } from "./browse-gate.mjs";
+import { shim } from "./vm-rust.mjs";
+import { webShim } from "./vm-web.mjs";
+export const SESSION = "modu-code";
+/** 처음 부를 때 진짜를 받는 작은 rustc, cargo 와 browser, chromium 을 놓는다 */
+export const shims = (base = "http://192.0.2.1:8791") => `for x in rustc cargo rustdoc; do F="$HOME/.local/bin/$x"; { [ ! -e "$F" ] || grep -qs '^# modu-rust:' "$F"; } && cat > "$F" <<'MODU_RUST_END' && chmod 755 "$F"
+${shim(base)}MODU_RUST_END
+done
+for x in browser chromium; do F="$HOME/.local/bin/$x"; { [ ! -e "$F" ] || grep -qs '^# modu-web:' "$F"; } && cat > "$F" <<'MODU_WEB_END' && chmod 755 "$F"
+${webShim(base)}MODU_WEB_END
+done
+`;
+export function codeScript({ hash, base = "http://192.0.2.1:8791" }) {
+  return `#!/bin/sh
+D="$HOME/.modu-code"; B="$HOME/.local/bin/modu-code"; mkdir -p "$D" "$HOME/.local/bin" "$HOME/work" || exit 1
+printf '%s\\n' '${base}/router/v1' > "$D/router"
+${shims(base)}same() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = ${hash} ]; }
+same "$B" && exit 0
+echo "모쥐코드를 받는 중…"
+curl -sf -m 300 '${base}/code/bin' -o "$B.new" && same "$B.new" && chmod 755 "$B.new" && mv "$B.new" "$B" && exit 0
+rm -f "$B.new"; echo "모쥐코드를 받지 못했습니다. 다시 눌러 주세요"; exit 1
+`;
+}
+/** 모쥐 안에 예시 식당을 켠다:  curl -s http://192.0.2.1:8791/code/example | sh */
+export const exampleScript = (site) => `F=/tmp/modu-example.mjs; cat > "$F" <<'MODU_EXAMPLE_END' || exit 1
+${site.trimEnd()}
+MODU_EXAMPLE_END
+up() { curl -s -m 2 http://127.0.0.1:4100/ | grep -q 한빛식당; }
+up || { setsid node "$F" > /tmp/modu-example.log 2>&1 < /dev/null & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 1; up && break; done; }
+up && echo "예시 식당을 켰습니다: http://$(hostname -I | cut -d' ' -f1):4100/" || { echo "켜지 못했습니다"; cat /tmp/modu-example.log; exit 1; }
+`;
+/** 관문의 /code 와 /code/bin, /code/example. register: 이 PC 에 저장한 열쇠를 라우터에 알린다 */
+export function codeGate({ file, register = async () => {} }) {
+  return async (req, res) => {
+    if (req.method !== "GET" || !["/code", "/code/bin", "/code/example"].includes(req.url)) return false;
+    const say = (code, type, b) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(b); return true; };
+    if (req.url === "/code/example") return say(200, "text/plain; charset=utf-8", exampleScript(await readFile(new URL("./example/restaurant.mjs", import.meta.url), "utf8")));
+    const bin = await readFile(file).catch(() => null); if (!bin) return say(200, "text/plain; charset=utf-8", 'echo "이 PC 에 모쥐코드 파일이 없습니다"; exit 1\n');
+    if (req.url === "/code/bin") return say(200, "application/octet-stream", bin);
+    await register().catch((e) => console.error("모쥐코드의 열쇠를 등록하지 못했습니다:", e.message)); return say(200, "text/plain; charset=utf-8", codeScript({ hash: createHash("sha256").update(bin).digest("hex") }));
+  };
+}
+/** 공용 키를 쓰는 앱에서 모쥐코드의 질문을 센다. 모쥐코드가 질문마다 새 번호(x-modu-ask)를 붙인다. 한 질문은 most 번까지 부를 수 있고, 넘으면 한 개를 더 쓴 것으로 친다.
+ *  quota: 세지 않으면 null, 세면 { who, max }, 부를 수 없으면 { why }. claim: guest.mjs 의 것 */
+export function codeMeter({ quota, claim, most = 150 }) {
+  const left = new Map();
+  return async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/router/v1/chat/completions" || sessionOf(req.headers) !== SESSION) return false;
+    const q = await quota(); if (!q) return false; const no = (message) => { req.resume(); res.writeHead(402, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify({ error: { message } })); return true; };
+    if (q.why) return no(q.why); const id = String(req.headers["x-modu-ask"] ?? "").slice(0, 32);
+    if (!(left.get(id) > 0)) { if (!claim(q.who, q.max)) return no(`오늘 공용 키로 보낼 수 있는 질문 ${q.max}개를 이미 썼습니다. 대화창 맨 위 '모두의 쥐피티' 버튼에 본인 키를 넣거나, ChatGPT 로 바꾸면(/gpt) 계속 쓸 수 있습니다.`); left.set(id, most); if (left.size > 50) left.delete(left.keys().next().value); }
+    left.set(id, left.get(id) - 1); return false;
+  };
+}

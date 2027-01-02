@@ -1,0 +1,28 @@
+// 모쥐코드의 명령 목록. 대화창에 "/" 를 치면 입력창 위에 나온다. 목록은 모쥐코드가 신호로 보낸다 (code/src/menu.rs): [이름, 뒤에 적을 것, 설명]
+/** 친 글에 맞는 명령. 이름의 앞이 맞는 것이 먼저다 */
+export function matching(list, text) {
+  const m = /^\/(\S*)$/.exec(text); if (!m) return []; const w = m[1].toLowerCase(), head = (i) => i[0].slice(1).toLowerCase().startsWith(w);
+  return [...list.filter(head), ...list.filter((i) => !head(i) && (i[0] + i[2]).toLowerCase().includes(w))];
+}
+/** 입력창(input)과 목록 상자(box)를 잇는다. list(): 지금 쓸 수 있는 명령(없으면 빈 배열), run(명령): 바로 실행한다. 뒤에 적을 것이 있는 명령은 입력창에 넣기만 한다 */
+export function codeMenu({ input, box, list, run }) {
+  let l = [], at = 0;
+  const close = () => { l = []; box.hidden = true; box.replaceChildren(); input.removeAttribute("aria-activedescendant"); input.setAttribute("aria-expanded", "false"); };
+  // 대화창의 높이에 눌리지 않게 입력창 바로 위에 띄운다. 위가 좁으면 아래에 띄운다
+  const place = () => { if (box.hidden) return; const r = input.getBoundingClientRect(), up = r.top - 8, down = innerHeight - r.bottom - 8, above = up >= Math.min(200, down), s = box.style; s.left = `${r.left}px`; s.width = `${r.width}px`; s.maxHeight = `${Math.max(80, Math.min(340, above ? up : down))}px`; s.top = above ? "auto" : `${r.bottom + 4}px`; s.bottom = above ? `${innerHeight - r.top + 4}px` : "auto"; };
+  addEventListener("resize", place); addEventListener("scroll", place, true);
+  const mark = () => { [...box.children].forEach((o, i) => o.setAttribute("aria-selected", String(i === at))); const o = box.children[at]; o?.scrollIntoView({ block: "nearest" }); if (o) input.setAttribute("aria-activedescendant", o.id); };
+  const pick = (i, put) => { const [name, arg] = l[i]; close(); if (arg || put) { input.value = arg ? `${name} ` : name; input.focus(); input.setSelectionRange(input.value.length, input.value.length); } else { input.value = ""; run(name); } };
+  const show = () => {
+    l = matching(list(), input.value); at = 0; if (!l.length) return close();
+    box.replaceChildren(...l.map(([name, arg, about], i) => { const o = document.createElement("div"), b = document.createElement("b"), s = document.createElement("span"); o.id = `codeCmd${i}`; o.setAttribute("role", "option"); b.textContent = arg ? `${name} ${arg}` : name; s.textContent = about; o.append(b, s); o.onmousedown = (e) => e.preventDefault(); o.onclick = () => pick(i); return o; }));
+    box.hidden = false; input.setAttribute("aria-expanded", "true"); place(); mark();
+  };
+  input.addEventListener("input", show); input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (!l.length || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) { if (l.length && e.key === "Enter") close(); return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") at = (at + (e.key === "ArrowDown" ? 1 : l.length - 1)) % l.length; else if (e.key === "Enter" && !e.shiftKey) pick(at); else if (e.key === "Tab" && !e.shiftKey) pick(at, true); else if (e.key === "Escape") close(); else return;
+    e.preventDefault(); if (l.length) mark();
+  });
+  return { show, close };
+}

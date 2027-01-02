@@ -1,0 +1,28 @@
+// 모쥐코드의 기억: 홈의 .modu-code/memory/ 에 주제마다 파일 하나(이름.md). 대화창의 메모리 탭과 모쥐코드 exe(code/src/memory.rs)가 같은 파일을 쓴다
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+export const LONG = 8000, MANY = 200;
+/** 다 쓴 다음에 바꾼다. 나만 읽을 수 있다 */
+export async function keep(file, text) { await mkdir(dirname(file), { recursive: true }); const tmp = `${file}.${randomBytes(4).toString("hex")}`; try { await writeFile(tmp, text, { mode: 0o600 }); await rename(tmp, file); } catch (e) { await rm(tmp, { force: true }); throw e; } }
+const clean = (t) => String(t ?? "").replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ""), line = (t, max) => [...clean(t).split(/\s+/).filter(Boolean).join(" ")].slice(0, max).join("");
+/** 파일 이름으로 쓸 수 있게 고친다. memory.rs 의 것과 같다 */
+export function slug(s) { const t = [...line(s, 200).replace(/[\s<>:"/\\|?*#%&{}$!'@+`=.]/g, "-").split("-").filter(Boolean).join("-")].slice(0, 40).join("").replace(/^-+|-+$/g, ""); return !t ? "기억" : /^(con|prn|aux|nul|(com|lpt).)$/i.test(t) ? `${t}-` : t; }
+const parse = (file, s, at) => { s = s.replace(/\r\n/g, "\n"); const m = /^---\n([\s\S]*?)\n---\n/.exec(s), get = (k) => m?.[1].split("\n").find((l) => l.startsWith(`${k}:`))?.slice(k.length + 1).trim() || null; return { id: file, name: get("name") ?? file, about: get("description") ?? "", text: (m ? s.slice(m[0].length) : s).trim(), root: get("root"), on: get("on") !== "false", log: get("kind") === "log", at }; };
+const print = (i) => `---\nname: ${i.name}\ndescription: ${i.about}\n${i.root ? `root: ${i.root}\n` : ""}${i.log ? "kind: log\n" : ""}on: ${i.on}\n---\n${i.text}\n`;
+export function codeMemory(dir) {
+  let last = Promise.resolve(); const off = join(dir, "auto-off"), path = (id) => join(dir, `${id}.md`);
+  const list = async () => { const l = []; for (const f of await readdir(dir).catch((e) => { if (e.code === "ENOENT") return []; throw e; })) if (f.endsWith(".md")) try { const s = await stat(join(dir, f)); if (s.isFile() && s.size <= 200000) l.push(parse(f.slice(0, -3), await readFile(join(dir, f), "utf8"), s.mtimeMs)); } catch (e) { if (e.code !== "ENOENT") throw e; } return l.sort((a, b) => a.log - b.log || b.at - a.at); };
+  const said = (t) => { const s = clean(t).trim(); if (!s) throw new Error("기억할 글을 적으세요"); if ([...s].length > LONG) throw new Error(`기억 파일 하나는 ${LONG}자까지입니다`); return s; }, where = (r) => typeof r === "string" && !/[\r\n]/.test(r) && r ? r : null;
+  const one = (fn) => last = last.catch(() => {}).then(async () => { await fn(await list()); return list(); });   // 하나씩 고친다
+  const at = (l, id) => { const i = l.find((x) => x.id === id); if (!i) throw new Error("이미 지워진 기억입니다"); return i; }, alone = (l, i) => { if (l.some((x) => x.id !== i.id && x.name === i.name && x.root === i.root)) throw new Error("같은 이름의 기억이 있습니다. 그것을 고치거나 다른 이름을 쓰세요"); };
+  return {
+    list, auto: () => stat(off).then(() => false, () => true), setAuto: (on) => on ? rm(off, { force: true }) : keep(off, ""),
+    add: ({ name, about, text, root }) => one(async (l) => {
+      const t = said(text), i = { name: slug(line(name, 200) || line(t, 200).split(" ").slice(0, 4).join("-")), about: line(about, 200), text: t, root: where(root), on: true, log: false }; alone(l, i); if (l.length >= MANY) throw new Error(`기억 파일은 ${MANY}개까지입니다`);
+      const used = new Set(l.map((x) => x.id.toLowerCase())); let id = i.name; for (let n = 2; used.has(id.toLowerCase()); n++) id = `${i.name}-${n}`; await keep(path(id), print(i));
+    }),
+    edit: ({ id, name, about, text, root, on }) => one(async (l) => { const i = at(l, id); if (text !== undefined) i.text = said(text); if (about !== undefined) i.about = line(about, 200); if (!i.log) { if (name !== undefined) i.name = slug(name); if (root !== undefined) i.root = where(root); if (name !== undefined || root !== undefined) alone(l, i); } if (typeof on === "boolean") i.on = on; await keep(path(i.id), print(i)); }),
+    del: ({ id }) => one(async (l) => { await rm(path(at(l, id).id)); }),
+  };
+}

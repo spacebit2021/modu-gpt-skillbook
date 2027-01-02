@@ -1,0 +1,55 @@
+// 모쥐 안의 화면 없는 브라우저. ~/.local/bin 에 작은 browser(한 줄씩 조종하기, vm-web-run.mjs)와 chromium(Puppeteer, Playwright 가 켤 때)이 놓이고, 처음 부를 때 진짜를 관문(/code/web)에서 받는다.
+// PC 는 구글의 Chrome for Testing 을 한 번만 받아 해시를 확인하고, 모쥐에 필요한 것만 추려 압축을 풀어 둔다. 그 밖의 라이브러리와 한글 글꼴은 bin/vm-web 에 있다
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createReadStream, createWriteStream, readFileSync } from "node:fs";
+import { mkdir, open, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
+import { createGunzip, createInflateRaw } from "node:zlib";
+import { head, packGate, pull, untar } from "./vm-rust.mjs";
+export const CHROME = "156.0.8078.79", VERSION = `${CHROME}-1`;
+export const ZIP = { url: `https://storage.googleapis.com/chrome-for-testing-public/${CHROME}/linux-arm64/chrome-headless-shell-linux-arm64.zip`, size: 126679561, sha: "91f4555305fb9b02bb489b768aee4ff97c1c9ebf81e07f6abf3f6a1d94a2c834" };
+// 그래픽 가속(swiftshader)과 다른 나라 말은 뺀다
+const keep = (n) => /^(chrome-headless-shell|icudtl\.dat|v8_context_snapshot\.bin|snapshot_blob\.bin|headless_[a-z_]+\.pak|LICENSE[^/]*)$/.test(n);
+const RUN = readFileSync(new URL("./vm-web-run.mjs", import.meta.url), "utf8"), RUN_ID = createHash("sha256").update(RUN).digest("hex").slice(0, 12);
+
+/** zip 의 목록. 4 GB 가 넘는 것은 다루지 않는다 */
+export async function zipList(f, size) {
+  const n = Math.min(size, 65557), b = Buffer.alloc(n); await f.read(b, 0, n, size - n); const e = b.lastIndexOf(Buffer.from("PK\x05\x06", "latin1")); if (e < 0) throw new Error("zip 이 아닙니다");
+  const len = b.readUInt32LE(e + 12), at = b.readUInt32LE(e + 16), d = Buffer.alloc(len), out = []; await f.read(d, 0, len, at);
+  for (let i = 0; i + 46 <= len && d.readUInt32LE(i) === 0x02014b50;) { const nl = d.readUInt16LE(i + 28); out.push({ name: d.toString("utf8", i + 46, i + 46 + nl), how: d.readUInt16LE(i + 10), packed: d.readUInt32LE(i + 20), size: d.readUInt32LE(i + 24), at: d.readUInt32LE(i + 42) }); i += 46 + nl + d.readUInt16LE(i + 30) + d.readUInt16LE(i + 32); }
+  return out;
+}
+/** 받아서 out 에 한 tar 로 둔다. 해시가 맞아야 out 이 생긴다 */
+export async function makeWeb({ out, libs, zip = ZIP, get = fetch, tell = () => {} }) {
+  await mkdir(dirname(out), { recursive: true }); const tz = `${out}.zip`, tmp = `${out}.new`; let f = null, w = null;
+  const put = async (b) => { if (w.errored) throw w.errored; if (!w.write(b)) await once(w, "drain"); }, pad = (n) => put(Buffer.alloc((512 - (n % 512)) % 512));
+  try {
+    const r = await get(zip.url); if (!r.ok) throw new Error(`구글 서버가 ${r.status} 로 답했습니다`); const sha = createHash("sha256"), z = createWriteStream(tz); let got = 0; z.on("error", () => {});
+    for await (const d of Readable.fromWeb(r.body)) { if (z.errored) throw z.errored; sha.update(d); got += d.length; tell(got, zip.size); if (!z.write(d)) await once(z, "drain"); } z.end(); await finished(z); if (sha.digest("hex") !== zip.sha) throw new Error("받은 브라우저의 해시가 다릅니다");
+    f = await open(tz); w = createWriteStream(tmp); w.on("error", () => {});
+    for (const e of await zipList(f, got)) {
+      const n = e.name.split("/").slice(1).join("/"); if (!keep(n)) continue; const h = Buffer.alloc(30); await f.read(h, 0, 30, e.at); const from = e.at + 30 + h.readUInt16LE(26) + h.readUInt16LE(28);
+      await put(head(`web/${n}`, e.size, n === "chrome-headless-shell" ? 0o755 : 0o644)); let sum = 0; const src = createReadStream(tz, { start: from, end: from + e.packed - 1 }); let body = src; if (e.how === 8) { body = createInflateRaw(); src.on("error", (x) => body.destroy(x)); src.pipe(body); } else if (e.how !== 0) throw new Error("모르는 압축입니다");
+      for await (const d of body) { sum += d.length; await put(d); } if (sum !== e.size) throw new Error("압축이 깨졌습니다"); await pad(sum);
+    }
+    const gz = createReadStream(libs), un = createGunzip(); gz.on("error", (x) => un.destroy(x)); gz.pipe(un); for await (const e of untar(un)) { if (e.type !== "0") continue; await put(head(`web/${e.name}`, e.size, 0o644)); for await (const d of e.body()) await put(d); await pad(e.size); }
+    await put(head(`web/have-${VERSION}`, 0)); await put(Buffer.alloc(1024)); w.end(); await finished(w); await rename(tmp, out);
+  } catch (e) { w?.destroy(); await rm(tmp, { force: true }).catch(() => {}); throw e; } finally { await f?.close(); await rm(tz, { force: true }).catch(() => {}); }
+}
+/** 관문의 /code/web 과 /code/browser.mjs */
+export function webGate({ dir, make = makeWeb, ...o }) {
+  const out = join(dir, `vm-web-${VERSION}.tar`), pack = packGate({ path: "/code/web", out, name: "브라우저", made: (tell) => make({ ...o, out, tell }) });
+  return async (req, res) => { if (req.method !== "GET" || req.url !== "/code/browser.mjs") return pack(req, res); res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }); res.end(RUN); return true; };
+}
+/** 모쥐의 ~/.local/bin/browser 와 chromium. 모쥐 자체가 울타리이고 그 안에서는 크롬의 샌드박스를 켤 수 없어 끈다 */
+export const webShim = (base) => `#!/bin/sh
+# modu-web: 모쥐코드가 놓은 것. 처음 부르면 진짜 브라우저(Chromium ${CHROME})를 받는다
+D="$HOME/.local/share/modu-web"; R="$D/web"; me="\${0##*/}"
+${pull({ base, path: "/code/web", name: "브라우저", en: "the browser", version: VERSION, root: "web", mb: 300 })}export LD_LIBRARY_PATH="$R/lib" FONTCONFIG_FILE="$R/fonts.conf"
+[ "$me" = chromium ] && exec "$R/chrome-headless-shell" --no-sandbox --disable-gpu "$@"
+J="$D/browser-${RUN_ID}.mjs"; [ -f "$J" ] || { rm -f "$D"/browser-*.mjs; curl -sf -m 60 '${base}/code/browser.mjs' -o "$J.new" && mv "$J.new" "$J"; } || { echo "browser 를 받지 못했습니다" >&2; exit 1; }
+unset LD_LIBRARY_PATH; MODU_WEB_LIB="$R/lib" MODU_WEB_EXE="$R/chrome-headless-shell" exec node "$J" "$@"
+`;

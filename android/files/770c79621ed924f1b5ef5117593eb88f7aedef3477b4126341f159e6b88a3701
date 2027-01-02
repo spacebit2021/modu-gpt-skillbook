@@ -1,0 +1,126 @@
+// 로컬 확인용 정적 서버. boot-wcpu 폴더를 127.0.0.1:8080 에 연다.
+// WCPU_LISTEN_HOST 를 주면 그 주소의 8080 에서도 HTTPS 로 연다 (lan.mjs). http:// 로 들어오면 https:// 로 넘긴다.
+import { createServer } from "node:http";
+import { createServer as createTlsServer } from "node:https";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
+import { extname, join, normalize } from "node:path";
+import net from "node:net";
+import dgram from "node:dgram";
+import dns from "node:dns/promises";
+import { WebSocketServer } from "ws";
+import os from "node:os";
+import { extensionToGate } from "../ui/guest-relay.mjs";
+import { fromSamePage, hostIps, isLoopback, isPrivate, loadCert, muxServer, proxyToBridge } from "./lan.mjs";
+const PORT = 8080, LISTEN = (process.env.WCPU_LISTEN_HOST || "127.0.0.1").split(",").map((s) => s.trim()).filter(Boolean);   // 여러 개면 쉼표로 구분
+const HOSTS = new Set(["127.0.0.1:8080", "localhost:8080"]);
+const root = fileURLToPath(new URL("..", import.meta.url));
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".sh": "text/plain; charset=utf-8", ".xml": "application/xml", ".svg": "image/svg+xml" };
+const PUBLIC = ["/web/net-ring.mjs", "/web/snap-parts.mjs", "/web/vm-result.mjs", "/web/mic.mjs", "/web/bold.mjs", "/web/sheet/carry.mjs", "/web/sheet/code-link.mjs", "/web/sheet/code-menu.mjs", "/web/sheet/code-pc-ui.mjs", "/web/sheet/site-ask.mjs", "/web/sheet/site-form.mjs", "/web/sheet/skill-fix.mjs", "/web/sheet/log-store.mjs", "/web/jit-host.mjs", "/web/jit-bridge.mjs", "/web/net-main.mjs", "/web/net-relay.mjs", "/web/net-inbound.mjs", "/web/vendor/unkernel/", "/web/index.html", "/web/worker.js", "/web/skill-maker.html", "/web/sheet.html", "/web/sheet/formula.mjs", "/web/sheet/vm-result.mjs", "/web/sheet/answer.mjs", "/web/sheet/xlsx.mjs", "/user-skills/", "/web/node_modules/@bjorn3/browser_wasi_shim/", "/web/cpu-worker.js", "/unkernel.wasm", "/unkernel-smp.wasm", "/wcpu-sys.wasm", "/wcpu-sys-mt.wasm", "/debian.erofs", "/snapshots/", "/skillbook/", "/vm-tasks/"];
+const handler = async (req, res) => {
+  const tls = !!req.socket.encrypted;
+  // 다른 PC 가 http:// 로 열면 VM 이 켜지지 않으므로 https:// 로 넘긴다
+  if (!tls && !isLoopback(req.socket.remoteAddress)) {
+    const ip = (req.socket.localAddress ?? "").replace(/^::ffff:/, "");
+    return res.writeHead(307, { location: `https://${ip}:${PORT}${req.url.startsWith("/") ? req.url : "/"}`, "cache-control": "no-store" }).end();
+  }
+  if (tls && req.url.startsWith("/bridge/")) return proxyToBridge(req, res, { port: PORT });
+  let rel;
+  try { rel = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replaceAll("\\", "/"); } catch { res.writeHead(400).end(); return; }
+  // 첫 화면은 /web/ 아래로 보낸다. "/" 에서 그대로 내주면 페이지가 ./worker.js, ./snap-parts.mjs 를 엉뚱한 곳에서 찾는다
+  if (rel === "/" || rel === "/web" || rel === "/web/") return res.writeHead(302, { location: "/web/index.html" + (/\?.*/.exec(req.url)?.[0] ?? ""), "cache-control": "no-store" }).end();
+  if (rel === "/robots.txt" || rel === "/sitemap.xml") rel = "/skillbook" + rel;
+  if (rel.endsWith("/")) rel += "index.html";
+  // 페이지에 필요한 파일만 내보낸다 (비밀번호, 로그, 소스가 새지 않게)
+  if (!PUBLIC.some((p) => p.endsWith("/") ? rel.startsWith(p) : rel === p) || /\/\.|\.(env|log|tmp)$|^\/user-skills\/[^/]+\/log\.md$/i.test(rel)) { res.writeHead(404).end("not found"); return; }
+  const file = join(root, rel);
+  try {
+    const st = await stat(file);
+    if (!st.isFile()) throw new Error("not a file");
+    // SharedArrayBuffer(워커 stdin 링 버퍼)에 필요한 교차 출처 격리 헤더
+    res.writeHead(200, {
+      "content-type": types[extname(file)] ?? "application/octet-stream",
+      "content-length": st.size,   // 받기 진행률에 쓴다
+      "cache-control": "no-store",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-embedder-policy": "require-corp",
+      "cross-origin-resource-policy": "same-origin",
+    });
+    if (req.method === "HEAD") return res.end();
+    await pipeline(createReadStream(file), res);   // 큰 조각을 통째로 메모리에 올리지 않는다
+  } catch { if (res.headersSent) res.destroy(); else res.writeHead(404).end("not found"); }
+};
+const server = createServer(handler);
+
+// 게스트 인터넷: /wisp/ WebSocket 중계 (wgpu-web 과 같은 코드). 이 페이지의 출처에서 온 연결만 받는다.
+// The guest may reach the internet, not this PC or the local network.
+const deny = new net.BlockList();
+for (const [n, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) deny.addSubnet(n, p, 'ipv4');
+// 이 PC 가 속한 서브넷(IPv4 인터페이스의 주소와 마스크)은 열어 둔다. 같은 서브넷의 기기에 VM 이 닿을 수 있게 하는 것이 목적이다. 다른 사설망은 그대로 막는다
+const lanAllow = new net.BlockList();
+for (const i of Object.values(os.networkInterfaces()).flat()) {
+  if (!i || i.family !== 'IPv4' || i.internal) continue;
+  const bits = i.netmask.split('.').reduce((n, o) => n + (Number(o) >>> 0).toString(2).replace(/0/g, '').length, 0);
+  lanAllow.addSubnet(i.address, bits, 'ipv4');
+}
+// ON → PC → BR: VM 이 부르는 가상 주소 192.0.2.1:8791 만 이 PC 의 브라우저 관문(ui/browse-gate.mjs)으로 잇는다.
+// 이 관문은 사용자의 Chrome 을 쓰는 길이므로 이 PC 에서 연 VM 만 된다.
+// 다른 기기에서 연 VM 이 같은 주소를 부르면 좁은 관문(8792)으로 잇는다. 거기서는 대화창에서 보낸 질문의 답만 만들 수 있다
+const GATE = "192.0.2.1", GATE_PORT = 8791, FAR_PORT = 8792;
+const plainIp = (req) => (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+const thisPc = (req) => { const a = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""); return isLoopback(a) || hostIps("0.0.0.0").includes(a); };
+// 모쥐 안의 프로그램은 켜진 지 1분쯤 뒤 모델 목록(1 MB 넘음)을 새로 받는다. 그것을 푸는 몇 분 동안 모쥐 가 아무 답도 하지 못한다. 우리는 그 목록을 쓰지 않으므로 바로 거절해, 들어 있던 목록을 그대로 쓰게 한다
+const NO_NEED = /^models\.(opencode\.ai|dev)$/;
+async function resolve(host) { if (NO_NEED.test(host)) throw Object.assign(new Error('not needed'), { reason: 0x44 }); const a = net.isIPv4(host) ? host : (await dns.lookup(host, { family: 4 })).address; if (deny.check(a, 'ipv4') && !lanAllow.check(a, 'ipv4')) throw Object.assign(new Error('blocked'), { reason: 0x48 }); return a; }
+
+const CREDIT = 64, HIGH = 4 << 20, wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20, perMessageDeflate: false });
+const upgrade = (req, sock, head) => {
+  // 다른 기기의 Chrome 확장: 그 기기의 VM 안에서 도는 릴레이로 잇는다
+  if (req.url === '/extension' && isPrivate(plainIp(req)) && !thisPc(req)) return extensionToGate(req, sock, head, { from: plainIp(req), port: PORT });
+  let from; try { from = new URL(req.headers.origin).host; } catch {}
+  const ok = req.socket.encrypted ? isPrivate(req.socket.remoteAddress) && !!req.headers.origin && fromSamePage(req, PORT) : HOSTS.has(req.headers.host ?? '') && from === req.headers.host;
+  if (!ok || req.url !== '/wisp/') return sock.end('HTTP/1.1 403 Forbidden\r\n\r\n');   // this page only
+  wss.handleUpgrade(req, sock, head, relay);
+};
+server.on('upgrade', upgrade);
+function relay(ws, req) {
+  const mine = thisPc(req);
+  const streams = new Map();
+  const send = (type, id, data) => { if (ws.readyState !== 1) return; const b = Buffer.allocUnsafe(5 + data.length); b[0] = type; b.writeUInt32LE(id, 1); b.set(data, 5); ws.send(b); };
+  const credit = (id) => { const b = Buffer.alloc(4); b.writeUInt32LE(CREDIT); send(3, id, b); };
+  const close = (id, reason) => { const s = streams.get(id); if (!s) return; streams.delete(id); s.kill(); if (reason) send(4, id, [reason]); };
+  const why = (e) => e.reason ?? ({ ECONNREFUSED: 0x44, ETIMEDOUT: 0x43, ENOTFOUND: 0x42, EHOSTUNREACH: 0x42 }[e.code] ?? 0x03);
+  ws.on('error', () => {}); ws.on('close', () => { for (const id of [...streams.keys()]) close(id); });
+  ws.on('message', (m, binary) => {
+    if (!binary || m.length < 5) return; const id = m.readUInt32LE(1), s = streams.get(id);
+    if (m[0] === 2) return s?.data(m.subarray(5)); if (m[0] === 4) return close(id);
+    if (m[0] !== 1 || s || m.length < 9 || streams.size >= 512) return;
+    const udp = m[5] === 2, port = m.readUInt16LE(6), host = m.subarray(8).toString();
+    const q = []; let so, sent = 0;
+    const st = { kill() { if (udp) { try { so?.close(); } catch {} } else so?.destroy(); }, data(d) { if (!so) { if (q.length < CREDIT) q.push(d); return; } if (udp) return so.send(d); so.write(d, () => { if (++sent % (CREDIT / 2) === 0 && streams.get(id) === st) credit(id); }); } };
+    streams.set(id, st);
+    const gate = host === GATE;
+    (gate ? (!udp && port === GATE_PORT ? Promise.resolve("127.0.0.1") : Promise.reject(Object.assign(new Error("blocked"), { reason: 0x48 }))) : resolve(host)).then((addr) => {
+      if (streams.get(id) !== st) return;
+      const err = (e) => close(id, why(e));
+      if (udp) { const u = dgram.createSocket('udp4'); u.on('error', err).on('message', (d) => send(2, id, d)); u.connect(port, addr, (e) => { if (e) return err(e); if (streams.get(id) !== st) return; so = u; for (const d of q.splice(0)) st.data(d); }); return; }
+      // 관문이 어느 기기인지 알게 127.b.c.d (기기 주소의 끝 세 자리)에서 연결한다
+      const from = plainIp(req).split(".").slice(1).join(".");
+      so = net.connect({ host: addr, port: gate && !mine ? FAR_PORT : port, noDelay: true, ...(gate && !mine && { localAddress: `127.${from}` }) });
+      so.on('data', (d) => { send(2, id, d); if (ws.bufferedAmount > HIGH) { so.pause(); const t = setInterval(() => { if (ws.bufferedAmount < HIGH / 2 || ws.readyState !== 1) { clearInterval(t); so.resume(); } }, 20); } });
+      so.on('error', err).on('close', () => close(id, 2)); for (const d of q.splice(0)) st.data(d);
+    }).catch((e) => close(id, why(e)));
+  });
+  credit(0);
+}
+
+if (!LISTEN.includes("0.0.0.0")) server.listen(PORT, "127.0.0.1", () => { if (!process.env.MODU_SITE) console.log(`serving http://127.0.0.1:${PORT}/`); });
+const lan = LISTEN.includes("0.0.0.0") ? ["0.0.0.0"] : LISTEN.filter((h) => !isLoopback(h));
+if (lan.length) {
+  const ips = lan.flatMap(hostIps);
+  const secure = createTlsServer(loadCert(fileURLToPath(new URL("./tls", import.meta.url)), ips), handler);
+  secure.on("upgrade", upgrade); secure.on("tlsClientError", () => {});
+  for (const h of lan) muxServer(server, secure).on("error", (e) => console.error(`${h}:${PORT} 을 열지 못했습니다: ${e.message}`)).listen(PORT, h, () => { for (const ip of hostIps(h)) console.log(`serving ${isLoopback(ip) ? "http" : "https"}://${ip}:${PORT}/web/index.html`); });
+}

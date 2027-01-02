@@ -1,0 +1,19 @@
+// 어느 모델이 답할지, 어느 화면이 모든 기능을 쓰는지 정한다
+export const MODES = ["auto", "chatgpt", "exaone"];
+
+/** 웹 화면은 주소로 나눈다: localhost 는 모든 기능, 127.0.0.1 은 대화만(SKILL 과 ChatGPT 없음). 앱의 화면은 127.0.0.1 이지만 모든 기능을 쓴다 */
+export const liteOrigin = (origin, app = false) => !app && /^http:\/\/127\.0\.0\.1:(8080|8790)$/.test(origin ?? "");
+
+/** 어느 모델로 시작하고, 실패하면 ChatGPT 로 넘어갈지 정한다. mode 는 스킬북에서 고른 값, envModel 은 .env 의 LOCAL_MODEL. 예전에 고른 claude, haiku 는 auto 로 본다 */
+export function chooseModel({ local, mode, envModel }) {
+  if (!local) return { model: "exaone", fallback: false };   // 내 계정은 이 기기의 사용자만 쓴다
+  const m = [mode, envModel].find((x) => MODES.includes(x)) ?? "auto";
+  return { model: m === "chatgpt" ? "chatgpt" : "exaone", fallback: m === "auto", mode: m };
+}
+
+/** 모두의 AI 가 한 번 안 된 대화는 그 뒤로 계속 ChatGPT 가 맡는다. 설정이 '모두의 AI 먼저, 안 되면 ChatGPT' 일 때만이다. 모델 설정을 다시 고르면 처음으로 돌아간다 */
+export function makeStay() {
+  const who = new Set();
+  return { add: (client) => !who.has(client) && !!who.add(client), has: (client) => who.has(client), clear: () => who.clear(),
+    pick: (client, pick, ready) => pick.fallback && ready && who.has(client) ? { ...pick, model: "chatgpt", fallback: false } : pick };
+}

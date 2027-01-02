@@ -1,0 +1,42 @@
+// 모쥐코드의 PC 쪽 화면: 폴더 고르기 창과 메모리 탭. 브리지의 /code-pc/ 를 쓴다 (boot-wcpu/ui/code-pc.mjs)
+const el = (tag, o = {}, ...kids) => { const e = Object.assign(document.createElement(tag), o); e.append(...kids); return e; };
+const btn = (text, onclick, cls = "gray") => el("button", { type: "button", textContent: text, className: cls, onclick });
+/** 이 PC 의 폴더를 고른다. 고르지 않으면 null. post(op, body): 브리지에 묻는다 */
+export function pickFolder(post) {
+  return new Promise((done) => {
+    const d = el("dialog", { className: "codefolder" }), list = el("div", { className: "folders" }), at = el("input", { type: "text", spellcheck: false }), msg = el("p", { className: "muted" }), last = el("div", { className: "folders" }); at.setAttribute("aria-label", "폴더 경로"); msg.setAttribute("role", "status"); d.setAttribute("aria-label", "이 PC 의 폴더 열기");
+    let turn = 0; const end = (v) => { d.close(); d.remove(); done(v); };
+    const go = async (path) => {
+      const mine = ++turn; msg.textContent = "";
+      try { const j = await post("dirs", { path }); if (mine !== turn) return; at.value = j.path; list.replaceChildren(...(j.up ? [btn("⬆ 위 폴더", () => go(j.up))] : []), ...j.drives.filter((x) => !j.path.startsWith(x)).map((x) => btn(x, () => go(x))), ...j.dirs.map((x) => btn(`📁 ${x.name}`, () => go(x.path)))); list.scrollTop = 0; if (!j.dirs.length) msg.textContent = "안에 폴더가 없습니다. 이 폴더를 열 수 있습니다"; }
+      catch (e) { if (mine === turn) msg.textContent = `열지 못했습니다: ${e.message}`; }
+    };
+    at.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(at.value); } }; d.oncancel = (e) => { e.preventDefault(); end(null); };
+    d.append(el("h3", { textContent: "이 PC 의 폴더 열기" }), el("p", { className: "muted", textContent: "모쥐코드가 이 폴더에서 일합니다. 파일을 고치거나 명령을 실행하기 전에 대화창에서 묻습니다." }), last, at, list, msg, el("div", { className: "row" }, btn("이 폴더 열기", () => end(at.value), ""), btn("취소", () => end(null))));
+    document.body.append(d); d.showModal(); go("");
+    post("state", {}).then((j) => { if (j.recent.length) last.replaceChildren(el("b", { textContent: "최근" }), ...j.recent.map((r) => btn(`${r.root}${r.terminal ? " · 터미널에서 켜져 있음" : ""}`, () => end(r.root)))); }).catch(() => {});
+  });
+}
+/** 메모리 탭. root(): 지금 연 폴더. 없으면 모든 프로젝트의 것만 더할 수 있다. 기억은 주제마다 파일 하나다 */
+export function memoryTab({ box, post, root }) {
+  const msg = el("p", { className: "muted" }), list = el("ul", { className: "memlist" }), dir = el("p", { className: "muted" }), auto = el("input", { type: "checkbox", onchange: () => run({ op: "auto", on: auto.checked }) }), top = el("div"); msg.setAttribute("role", "status"); let opened = null, last = [];
+  const short = (r) => r.split(/[\\/]/).filter(Boolean).at(-1) ?? r, spot = (v) => v === "" ? null : v;
+  const places = (sel, now) => { const all = [...new Set([root(), now].filter(Boolean))]; sel.replaceChildren(new Option("모든 프로젝트", ""), ...all.map((r) => { const o = new Option(`${short(r)} 에서만`, r); o.title = r; return o; })); sel.value = now ?? ""; };
+  const run = async (body, ok) => { msg.textContent = ""; try { const j = await post("memory", body); auto.checked = j.auto; dir.textContent = `파일이 있는 곳: ${j.dir}`; show(j.items); if (ok) msg.textContent = ok; return true; } catch (e) { msg.textContent = e.message; return false; } };
+  /** i 가 없으면 새로 쓴다 */
+  const form = (i, back) => {
+    const name = el("input", { type: "text", value: i?.name ?? "", placeholder: "이름 (예: 답하는-방식)", maxLength: 60, disabled: !!i?.log }), about = el("input", { type: "text", value: i?.about ?? "", placeholder: "한 줄 설명", maxLength: 200 }), text = el("textarea", { value: i?.text ?? "", rows: i ? 6 : 3, maxLength: 8000, placeholder: "예: 답은 짧게 한다 / 이 프로젝트의 시험은 npm test 로 돌린다" }), where = el("select", { disabled: !!i?.log }); name.setAttribute("aria-label", "기억 이름"); about.setAttribute("aria-label", "설명"); text.setAttribute("aria-label", "기억할 내용"); where.setAttribute("aria-label", "쓸 곳"); places(where, i ? i.root : root());
+    return el("div", { className: "memform" }, name, about, text, el("div", { className: "row" }, where, btn(i ? "저장" : "기억하기", async () => { const v = { name: name.value, about: about.value, text: text.value, root: spot(where.value) }; if (await run(i ? { op: "edit", id: i.id, ...v } : { op: "add", ...v }, "기억했습니다. 다음 질문부터 쓰입니다")) back(); }, ""), btn("취소", back)));
+  };
+  const make = btn("새 기억 쓰기", () => { const f = form(null, () => top.replaceChildren(make)); top.replaceChildren(f); f.querySelector("textarea").focus(); }, ""); top.append(make);
+  function show(items) {
+    last = items; list.replaceChildren(...items.map((i) => {
+      const li = el("li", { className: i.on ? "" : "off" }), on = el("input", { type: "checkbox", checked: i.on, onchange: () => run({ op: "edit", id: i.id, on: on.checked }) }); on.setAttribute("aria-label", `${i.name} 쓰기`);
+      const head = el("button", { type: "button", className: "memhead", onclick: () => { opened = opened === i.id ? null : i.id; show(last); } }, el("b", { textContent: `${i.name}.md` }), el("span", { className: "muted", textContent: ` ${i.root ? short(i.root) : "모든 프로젝트"}${i.log ? " · 저절로 적힘" : ""}` }), el("span", { className: "memabout", textContent: i.about || i.text.split("\n")[0].slice(0, 100) })); head.setAttribute("aria-expanded", String(opened === i.id));
+      const edit = btn("고치기", () => { const f = form(i, () => show(last)); li.replaceChildren(f); f.querySelector("textarea").focus(); }), del = btn("지우기", () => { if (del.dataset.sure) return run({ op: "del", id: i.id }, "지웠습니다"); del.dataset.sure = "1"; del.textContent = "정말 지우기"; });
+      li.append(on, head, edit, del); if (opened === i.id) li.append(el("div", { className: "memtext", textContent: i.text })); return li;
+    })); if (!items.length) list.append(el("li", { className: "muted", textContent: "아직 기억 파일이 없습니다. 모쥐코드에게 첫 질문을 하면 생깁니다." }));
+  }
+  box.replaceChildren(el("p", { className: "muted", textContent: "모쥐코드가 첫 질문부터 알게 된 것을 주제마다 파일로 적어 두고, 다음 대화에서 씁니다. 이 PC 에만 저장하고, 질문할 때 고른 AI 에게 함께 보냅니다. 비밀번호나 열쇠는 적지 마세요." }), el("label", {}, auto, " 저절로 기억하기 (끄면 시켰을 때만 묻고 적습니다)"), top, msg, list, dir);
+  return { load: () => box.querySelector(".memlist .memform") ? null : run({ op: "list" }) };   // 고치는 중이면 그대로 둔다
+}

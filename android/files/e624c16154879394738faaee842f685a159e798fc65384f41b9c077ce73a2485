@@ -1,0 +1,51 @@
+// 모쥐가 멈췄을 때 두 AI 의 browser 명령을 이 PC 의 빈 Chrome(화면 없음, 새 프로필)으로 한다. 막이는 모쥐에서와 같다 (vm-web-run.mjs).
+// AI 가 적은 글은 셸에 넘기지 않는다. browser 의 말로 읽히는 것만 하고, 이 PC 와 집 안의 기기, 파일, 스크립트에는 닿지 못한다
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FLAGS, HELP, launch, sections, words } from "./vm-web-run.mjs";
+const CAN = ["open", "look", "text", "html", "click", "type", "select", "press", "wait", "size", "back", "reload", "console", "search", "held", "release", "close"], sha = (s) => createHash("sha256").update(s).digest("hex");
+/** 이 PC 와 집 안의 기기인가. 이름이 아닌 번호 주소도 모두 막는다 */
+export function inside(url) { let u; try { u = new URL(url); } catch { return true; } if (["about:", "data:", "blob:"].includes(u.protocol)) return false; const h = u.hostname.toLowerCase().replace(/\.$/, ""); return !/^https?:$/.test(u.protocol) || !h.includes(".") || /^[\d.]+$|[[\]:]/.test(h) || /\.(local|localhost|internal|lan|home|test|arpa)$/.test(h); }
+/** browser 명령뿐이면 [이름, 걸음들]의 목록. 다른 명령이 섞였으면 null */
+export function takes(command) {
+  let s = String(command).replace(/\r/g, "").trim(); const out = [];
+  try {
+    while (s) {
+      const m = /^browser(?:[ \t]+@(\S+))?[ \t]*<<[ \t]*(['"]?)(\w+)\2[ \t]*\n([\s\S]*?)\n\3[ \t]*(?:\n|$)/.exec(s);
+      if (m) { out.push(...sections(m[4], m[1] ?? "")); s = s.slice(m[0].length).trim(); continue; }
+      const l = /^browser[ \t]+([^\n]*)(?:\n|$)/.exec(s); if (!l || /[;&|<>`$()]/.test(l[1].replace(/"[^"$`]*"|'[^']*'/g, ""))) return null;
+      const w = words(l[1]), name = /^@./.test(w[0] ?? "") ? w.shift().slice(1) : ""; out.push([name, ["help", "-h", "--help"].includes(w[0]) ? [["help"]] : [...sections(w.map((x) => JSON.stringify(x)).join(" "), name).values()][0]]); s = s.slice(l[0].length).trim();
+    }
+  } catch { return null; } return out.length && out.every(([, l]) => l?.length) ? out : null;
+}
+/** 이 PC 의 Chrome 이나 Edge. 없으면 null */
+export const chromeOf = (env = process.env) => process.platform !== "win32" ? null : [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter(Boolean).flatMap((d) => [join(d, "Google/Chrome/Application/chrome.exe"), join(d, "Microsoft/Edge/Application/msedge.exe")]).find((f) => existsSync(f)) ?? null;
+export function pcWeb({ exe, search = async () => "", idle = 300000, start = launch }) {
+  const all = new Map();   // 사본 번호 → { hold, b, dir, rooms, line, t }
+  const drop = async (tag) => { const x = all.get(tag); all.delete(tag); if (!x) return; clearTimeout(x.t); await (await x.b?.catch(() => null))?.close().catch(() => {}); try { rmSync(x.dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 아직 쥐고 있다 */ } };
+  async function step(x, r, [n, ...a]) {
+    if (!CAN.includes(n)) throw new Error(`이 PC 의 브라우저에서는 ${n} 을 하지 않습니다. look, text, click, type, select, wait 로 이어서 하세요`);
+    if (n === "search") return (await search(a.join(" "))) || "찾은 것이 없습니다";
+    if (n === "held") { const l = []; for (const [name, r] of x.rooms) { const h = await r.tab?.held().catch(() => null); if (h && l.length < 6) l.push({ name, ...h }); } return `[[held]]${JSON.stringify(l)}`; }
+    if (n === "release") { if (sha(a[0]) !== x.hold.slice(0, 64)) throw new Error("사용자가 모쥐코드에서 눌러야 보냅니다"); if (!r.tab) throw new Error("화면이 꺼졌습니다. 다시 시키세요"); return `[[sent]]${JSON.stringify(await r.tab.release(a[1]))}`; }
+    if (!r.tab && n !== "open") throw new Error("브라우저를 이 PC 로 옮겼습니다. open 부터 다시 하세요");
+    if (n === "open") { const u = /^https?:\/\//i.test(a[0]) ? a[0] : `https://${a[0]}`; if (inside(u)) throw new Error("공개된 웹 사이트만 엽니다"); x.b ??= start({ exe, dir: x.dir, hold: true, onward: x.hold.endsWith("s"), bar: inside, flags: ["--headless=new", ...FLAGS.filter((f) => !/sandbox|single-process|no-zygote|disable-web-security|disable-site-isolation/.test(f))] }); r.tab ??= await (await x.b).tab(); r.tab.act(["open", u]); return r.tab.step(["visit", u], "/"); }
+    const ref = n === "click" ? await r.tab.ref(a.join(" "), false).catch(() => null) : null; if (["click", "press"].includes(n)) r.tab.act(ref ? [n, ref.q] : [n, ...a]); return r.tab.step([n, ...a], "/");
+  }
+  return {
+    has: (tag) => all.has(tag), drop,
+    async run({ tag, hold, jobs }, tell, gone = () => {}) {
+      if (!/^[0-9a-f]{64}s?$/.test(hold)) throw new Error("막이의 열쇠가 바르지 않습니다"); if (all.has(tag) && all.get(tag).hold !== hold) await drop(tag);
+      const x = all.get(tag) ?? all.set(tag, { hold, b: null, dir: mkdtempSync(join(tmpdir(), "modu-pcweb-")), rooms: new Map(), line: Promise.resolve(), t: null }).get(tag); let off = false; gone(() => { off = true; }); clearTimeout(x.t);
+      const r = x.line.then(async () => {
+        for (const [name, steps] of jobs) {
+          const r = x.rooms.get(name) ?? x.rooms.set(name, { tab: null }).get(name); let bad = false; if (jobs.length > 1) tell({ out: `── @${name} ──\n` });
+          for (const s of steps) { if (off) throw new Error("멈췄습니다"); if (s[0] === "help") { tell({ out: HELP + "\n" }); continue; } if (s[0] === "close") { await r.tab?.close(); r.tab = null; tell({ out: "화면을 닫았습니다\n" }); continue; } try { tell({ out: `${await step(x, r, s)}\n` }); } catch (e) { tell({ out: `실패: ${s[0]}: ${e.message}\n` }); bad = true; break; } }
+          const l = r.tab?.errors() ?? []; if (l.length) tell({ out: `[페이지가 알린 것 ${l.length}개]\n${l.slice(0, 10).join("\n").slice(0, 3000)}\n` }); if (bad) return { code: 1, synced: true, changed: [], lost: [] };
+        } return { code: 0, synced: true, changed: [], lost: [] };
+      }).finally(() => { x.t = setTimeout(() => drop(tag), [...x.rooms.values()].some((r) => r.tab?.stuck()) ? Math.max(idle, 1800000) : idle); x.t.unref?.(); }); x.line = r.catch(() => {}); return r;
+    },
+  };
+}

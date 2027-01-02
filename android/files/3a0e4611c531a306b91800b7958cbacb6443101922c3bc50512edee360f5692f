@@ -1,0 +1,112 @@
+// 대화창에서 이 PC 의 폴더를 연다: 모쥐코드 exe(code/)를 그 폴더에서 켜고, 말과 신호를 잇는다. 같은 폴더를 터미널에서 켠 모쥐코드와도 한 대화가 된다(code/src/share.rs).
+// 이 PC 의 파일을 고치고 명령을 실행하므로, 브리지는 이 PC 의 우리 화면(localhost, PC 앱)에서 온 요청만 넘긴다. 파일 고치기와 명령은 모쥐코드가 하나씩 묻는다
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, parse } from "node:path";
+import { codeFeed } from "../web/sheet/code-link.mjs";
+import { codeMemory, keep } from "./code-memory.mjs";
+import { codeSkills } from "./code-skills.mjs";
+import { codeVm } from "./code-vm.mjs";
+
+const newNonce = () => randomBytes(16).toString("hex");   // 앱의 Node 18 에는 crypto 전역이 없어 화면의 것을 쓰지 않는다
+const WIN = process.platform === "win32", NAME = WIN ? "modu-code.exe" : "modu-code";
+/** 모쥐코드 exe 를 찾는다: 정해 준 것, PC 앱에 든 것, 저장소에서 만든 것, PATH */
+export function findCode(project, env = process.env, has = existsSync) {
+  return [env.MODU_CODE_BIN, env.MODU_CODE_APP && join(env.MODU_CODE_APP, NAME), join(project, "code", "out", NAME), join(project, NAME), ...(env.PATH ?? env.Path ?? "").split(delimiter).filter(isAbsolute).map((d) => join(d, NAME))].find((p) => p && has(p)) ?? null;
+}
+/** far: 휴대폰 앱에서 모쥐 안에 켠다 { root, spawn(nonce) } (code-far.mjs). 폴더는 하나뿐이고, 이 기기의 파일을 보거나 고치는 요청은 받지 않는다. ai(pass): 모두GPT 의 주소. find(pass): 웹에서 찾는 주소. ready(): 켜기 전에 할 일 */
+export function codePc({ bin, base = "http://127.0.0.1:8790", home = process.env.MODU_CODE_HOME || join(homedir(), ".modu-code"), ready = async () => {}, search = null, vm = null, env = process.env, wait = 25000, start = null, far = null }) {
+  const memory = codeMemory(join(home, "memory")), pass = randomBytes(24).toString("hex"); let now = null, wake = new Set(), idle = [], seen = 0, live = 0;   // now: 켜 둔 것 하나
+  // 고친 사본을 모쥐에서 시험하는 길 (code-vm.mjs). 터미널에서 켠 모쥐코드도 쓰도록 홈에 주소를 적어 둔다. 웹 페이지는 이 파일을 읽을 수 없다
+  const box = vm && codeVm({ home, vm, shims: vm.shims, wake: () => { if (!now?.on || (!live && Date.now() - seen > 5000)) return false; put(now, { vmOn: true }); return true; } });
+  if (box && start) keep(join(home, "vm-link.json"), JSON.stringify({ url: `${base}/code-pc/vm/${pass}` })).catch((e) => console.error("vm-link.json:", e.message));
+  const news = () => { for (const f of wake) f(); wake = new Set(); };
+  function put(s, v) {
+    if (s.turns.length === 0 || v.turn) { const old = s.turns.at(-1); if (old) old.splice(0, old.length, ...squash(old)); s.turns.push([]); if (s.turns.length > 40) s.turns.splice(1, 1); }   // 첫 묶음은 켜질 때의 것이다
+    s.turns.at(-1).push([++s.n, v]); if (typeof v.ai === "string") s.ai = v.ai; if (v.off) s.on = false; news();
+  }
+  /** 화면을 새로 열어도 그대로 다시 그릴 수 있게 남겨 두되, 잘게 온 글은 합친다 */
+  const squash = (l) => { const o = []; for (const [n, v, from = n] of l) { const p = o.at(-1); if (p && typeof v.text === "string" && typeof p[1].text === "string") { p[0] = n; p[1] = { text: p[1].text + v.text }; } else o.push([n, v, from]); } return o; };
+  const write = (o) => { if (!now?.on) throw new Error("모쥐코드가 꺼져 있습니다. 폴더를 다시 여세요"); now.p.stdin.write(JSON.stringify(o) + "\n"); };
+  /** easy: 일반 창이 쓴다. 앞 대화를 잇지 않고, 대화를 파일로 남기지 않는다 */
+  async function open(root, easy = false) {
+    if (far) { if (now?.on && now.easy === easy) return view(); await close(); await ready(); const nonce = newNonce(); return begin(far.spawn(nonce, easy), nonce, easy ? far.easy ?? far.root : far.root, easy); }
+    const exe = bin(); if (!exe) throw new Error("이 PC 에 모쥐코드 프로그램이 없습니다"); const dir = await realpath(String(root ?? "")).catch(() => null); if (!dir || !isAbsolute(String(root)) || !(await stat(dir)).isDirectory()) throw new Error("그런 폴더가 없습니다");
+    if (now?.on && now.root === dir) return view(); await close(); await ready();
+    const nonce = newNonce(), kid = { ...env }; for (const k of Object.keys(kid)) if (/^(EXAONE_|MODU_CODE_(?!HOME$)|WCPU_|ELECTRON_|OPENCODE_SERVER_)/.test(k)) delete kid[k];   // 이 브리지의 열쇠와 설정을 넘기지 않는다
+    Object.assign(kid, { MODU_CODE_HOME: home, MODU_CODE_LINK: nonce, MODU_CODE_PIPE: "1", MODU_CODE_SESSION: "modu-code", EXAONE_BASE_URL: `${base}/code-pc/ai/${pass}/v1`, EXAONE_API_KEY: "modu", EXAONE_MODEL: "exaone", ...(search && { MODU_CODE_WEB: `${base}/code-pc/search/${pass}` }), ...(easy && { MODU_CODE_NO_KEEP: "1" }) });
+    return begin(spawn(exe, easy ? [dir] : ["-c", dir], { cwd: dir, env: kid, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }), nonce, dir, easy);
+  }
+  function begin(p, nonce, dir, easy = false) {
+    const s = now = { id: randomBytes(6).toString("hex"), p, root: dir, easy, on: true, n: 0, turns: [], ai: null, err: "" }, dec = new TextDecoder();
+    const feed = codeFeed(nonce, (v) => put(s, v)); p.stdout.on("data", (b) => feed(dec.decode(b, { stream: true }))); p.stderr.on("data", (b) => { s.err = (s.err + b).slice(-1000); }); p.stdin.on("error", () => {});
+    s.gone = new Promise((ok) => { const end = (why) => { if (s.on || !s.said) { s.said = true; s.on = true; put(s, { off: true, ...(why && { why }) }); } ok(); }; p.on("error", (e) => end(`모쥐코드를 켜지 못했습니다: ${e.message}`)); p.on("close", (c) => end(c ? s.err.trim() || `모쥐코드가 꺼졌습니다 (${c})` : null)); });
+    return view();
+  }
+  /** 입력을 닫으면 스스로 끝낸다. 하던 명령도 그때 함께 꺼진다 */
+  async function close() { const s = now; if (!s) return; s.p.stdin.end(); const late = setTimeout(() => s.p.kill(), 5000); await s.gone; clearTimeout(late); if (now === s) now = null; news(); }
+  const view = () => now ? { id: now.id, root: now.root, on: now.on, ai: now.ai } : null;
+  async function recent() {
+    const dir = join(home, "sessions"), l = await readdir(dir).catch(() => []), here = new Map(), out = new Map();
+    for (const f of l.filter((f) => /^[0-9a-f]{16}\.term-[\w-]+\.here$/.test(f))) try { if (Date.now() - (await stat(join(dir, f))).mtimeMs < 60000) here.set(JSON.parse(await readFile(join(dir, f), "utf8")).root, Date.now()); } catch { /* 방금 껐다 */ }
+    for (const f of l.filter((f) => /^[0-9a-f]{16}\.json$/.test(f))) try { const p = join(dir, f), { root } = JSON.parse(await readFile(p, "utf8")); if (typeof root === "string" && existsSync(root)) out.set(root, (await stat(p)).mtimeMs); } catch { /* 깨진 것 */ }
+    for (const [r, t] of here) out.set(r, t); return [...out].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([root, at]) => ({ root, at, terminal: here.has(root) }));
+  }
+  async function dirs(path) {
+    const at = path ? await realpath(String(path)) : homedir(), l = await readdir(at, { withFileTypes: true }), up = parse(at).root === at ? null : dirname(at);
+    const drives = WIN ? [..."CDEFGHIJKLMNOPQRSTUVWXYZ"].map((d) => `${d}:\\`).filter((d) => existsSync(d)) : [];
+    return { path: at, up, drives, dirs: l.filter((d) => d.isDirectory() && !d.name.startsWith(".") && !d.name.startsWith("$")).map((d) => d.name).sort((a, b) => a.localeCompare(b, "ko")).slice(0, 1000).map((name) => ({ name, path: join(at, name) })) };
+  }
+  // 터미널의 /ui (code/src/window.rs) 가 적은 것을 읽는다. 열린 화면이 있을 때만 가져가므로, 화면이 없으면 터미널이 새로 연다
+  const NOTE = join(home, "ui.json"), BAD = join(home, "ui-bad.txt"); let busy = false;
+  if (start) keep(join(home, "ui-start.json"), JSON.stringify(start)).catch((e) => console.error("ui-start.json:", e.message));
+  async function called() {
+    if (busy) return; busy = true;
+    try {
+      const s = await stat(NOTE).catch(() => null); if (!s) return; if (Date.now() - s.mtimeMs > 90000) return void await rm(NOTE, { force: true });
+      let j; try { j = JSON.parse(await readFile(NOTE, "utf8")); } catch { return; } let bad = null;
+      try { if (j.on === false) { if (now?.on) { put(now, { shut: true }); await new Promise((ok) => setTimeout(ok, 300)); } await close(); } else { await open(j.root); if (!live && Date.now() - seen > 3000) idle.at(-1)?.(); } } catch (e) { bad = e.message; }
+      if (bad) await writeFile(BAD, bad, { mode: 0o600 }); await rm(NOTE, { force: true });
+    } finally { busy = false; }
+  }
+  /** 화면이 기다리는 동안만 살핀다 */
+  const watch = async (p) => { const t = setInterval(() => called().catch((e) => console.error("/ui:", e.message)), 400); try { return await p; } finally { clearInterval(t); } };
+  /** 폴더를 열지 않은 화면이 기다린다. 터미널이 부르면 가장 나중에 온 화면 하나가 잇는다 */
+  const call = (gone) => watch(new Promise((ok) => { const f = (open) => { clearTimeout(t); idle = idle.filter((x) => x !== hit); ok({ open }); }, hit = () => f(true), t = setTimeout(() => f(false), wait); idle.push(hit); gone(() => f(false)); }));
+  /** after 뒤의 신호. 없으면 잠깐 기다린다. 다른 것을 켰거나 처음이면 처음부터 준다 */
+  async function events({ id, after }, gone) {
+    const pick = () => { if (!now || id !== now.id) return null; const l = now.turns.flat().filter(([n]) => n > after); return l.some(([, , from]) => from <= after) ? null : l; };   // 합친 글의 가운데까지 본 화면은 처음부터 다시 그린다
+    let l = pick(); if (l?.length === 0 || (!now && !id)) { await new Promise((ok) => { const t = setTimeout(ok, wait), f = () => { clearTimeout(t); ok(); }; wake.add(f); gone(f); }); l = pick(); }
+    if (!now) return { id: null, n: 0, events: id ? [{ off: true }] : [] }; const all = l ?? now.turns.flat(); return { id: now.id, root: now.root, fresh: !l, n: all.at(-1)?.[0] ?? (l ? after : 0), events: all.map((e) => e[1]) };
+  }
+  /** 붙여 넣거나 고른 그림. 모쥐코드가 묻지 않고 읽는 곳에 둔다 */
+  async function image({ b64 }) {
+    const b = Buffer.from(String(b64 ?? ""), "base64"), h = b.toString("latin1", 0, 12), kind = h.startsWith("\x89PNG") ? "png" : h.startsWith("\xff\xd8\xff") ? "jpg" : h.startsWith("GIF8") ? "gif" : h.startsWith("RIFF") && h.slice(8) === "WEBP" ? "webp" : null; if (!kind) throw new Error("PNG, JPG, GIF, WEBP 그림만 넣을 수 있습니다"); if (b.length > 15e6) throw new Error("그림은 15 MB 까지입니다");
+    const f = join(home, "images", `${createHash("sha256").update(b).digest("hex").slice(0, 16)}.${kind}`); await mkdir(dirname(f), { recursive: true }); await writeFile(f, b, { mode: 0o600 }); return { path: f };
+  }
+  const OPS = {
+    easy: async () => { if (far) return open(null, true); const root = join(home, "general"); await mkdir(root, { recursive: true }); return open(root, true); },
+    state: async () => ({ bin: !!bin(), open: view(), recent: await recent() }), dirs: (j) => dirs(j.path), skills: async () => ({ items: bin() ? await codeSkills({ roots: [...(now?.on ? [now.root] : []), ...(await recent()).map((r) => r.root)], home }) : [] }), open: (j) => open(j.root), close: async () => { await close(); return { ok: true }; }, image,
+    say: async (j) => { const t = String(j.text ?? ""); if (!t.trim() || t.length > 100000) throw new Error("글이 비었거나 너무 깁니다"); write({ say: t }); return { ok: true }; },
+    answer: async (j) => { if (!["y", "a", "s", "n"].includes(j.answer)) throw new Error("모르는 답"); write({ answer: j.answer, n: Number(j.n) }); return { ok: true }; }, stop: async () => { write({ stop: true }); return { ok: true }; },
+    memory: async (j) => { if (j.op === "auto") await memory.setAuto(j.on === true); return { items: j.op === "add" ? await memory.add(j) : j.op === "edit" ? await memory.edit(j) : j.op === "del" ? await memory.del(j) : await memory.list(), auto: await memory.auto(), dir: join(home, "memory") }; },
+  };
+  const EASY = ["easy", "state", "events", "say", "answer", "stop", "close"];   // 127.0.0.1 의 간단한 화면이 쓸 수 있는 것
+  const FAR = ["easy", "open", "close", "say", "answer", "stop"]; if (far) { for (const k of Object.keys(OPS)) if (!FAR.includes(k)) delete OPS[k]; OPS.state = async () => ({ far: true, open: view() }); }
+  const same = (s) => { const a = Buffer.from(s ?? ""), b = Buffer.from(pass); return a.length === b.length && timingSafeEqual(a, b); };
+  return {
+    memory, close, view,
+    /** 화면이 부르는 것. 부른 곳이 우리 화면인지는 브리지가 먼저 확인한다 */
+    async page(op, j, gone, only = false) {
+      if (only) {   // 일반 창의 빈 폴더만. 이 PC 의 폴더를 열거나, 열어 둔 것을 보거나 시킬 수 없다
+        if (!EASY.includes(op)) throw new Error("이 화면에서는 쓸 수 없습니다"); if (op === "state") return { easy: !!far || !!bin(), open: now?.easy ? view() : null };
+        if (now?.on && !now.easy) throw new Error("모쥐코드가 다른 일에 켜져 있습니다. 그것을 먼저 꺼 주세요"); if (now && !now.easy && op !== "easy") throw new Error("켜 둔 것이 없습니다");
+      }
+      if (op === "wait" && !far) return call(gone); if (op === "events") { if (j.id) live++; return (far ? (x) => x : watch)(events({ id: j.id ?? null, after: Number(j.after) || 0 }, gone)).finally(() => { if (j.id) { live--; seen = Date.now(); } }); } if (!Object.hasOwn(OPS, op)) throw new Error("모르는 요청"); return OPS[op](j); },
+    /** 켜 둔 모쥐코드가 부르는 것. 켤 때 준 번호를 알아야 한다. "ai" 나 "search" 나 "vm", 아니면 null */
+    inner(path) { const m = /^\/code-pc\/(ai|search|vm)\/([0-9a-f]+)(\/v1\/chat\/completions)?$/.exec(path); return m && same(m[2]) && (m[1] === "ai") === !!m[3] ? m[1] : null; }, search, box,
+  };
+}

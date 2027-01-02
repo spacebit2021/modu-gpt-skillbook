@@ -1,0 +1,20 @@
+// 저장한 스킬의 실패한 시험을 AI 가 스스로 고칠 때: 쉬운 길(시험 지우기, 막아 둔 것 풀기)로 통과하지 못하게 하고, 무엇이 바뀌었는지 적는다
+const keyOf = (t) => [t.type, t.field, t.answer, t.button, t.url].map((x) => String(x ?? "")).join("|"), BLOCK = "막음", HOLD = /동의|제출|결제|agree|submit|pay/i;
+export const nameOf = (t) => t.button ? `버튼 "${t.button}"` : t.field ? `${t.field}: "${t.answer}"` : String(t.url ?? t.type ?? "");
+/** 사용자가 허용한 사이트의 주소인데 "막음" 을 기대한 시험은 기대가 틀린 것이다. 사이트 목록은 그대로이니 바꿔도 열리는 곳이 늘지 않는다 */
+const open = (t, s) => { try { const o = new URL(t.url).origin; return [...(s.sites ?? []), ...(s.read_sites ?? [])].some((x) => new URL(x).origin === o); } catch { return false; } };
+/** was: 고치기 전 초안, now: AI 가 고친 초안, failed: 실패한 시험. 이름과 사이트는 그대로 두고, 기대는 실패한 시험의 것만, 그것도 막아 둔 것이 아닐 때만 바꿀 수 있다 */
+export function guard(was, now, failed) {
+  const bad = new Set(failed.map(keyOf)), next = new Map((now.tests ?? []).map((t) => [keyOf(t), t])), old = new Set((was.tests ?? []).map(keyOf));
+  const tests = [...(was.tests ?? []).map((t) => { const n = next.get(keyOf(t)); return n && bad.has(keyOf(t)) && (t.expect !== BLOCK || open(t, was)) ? { ...t, expect: n.expect, ...(n.options && { options: n.options }), ...(n.why && { why: n.why }) } : t; }), ...(now.tests ?? []).filter((t) => !old.has(keyOf(t)))];
+  const lost = (was.rules ?? []).filter((r) => HOLD.test(r) && !(now.rules ?? []).includes(r));
+  return { ...now, title: was.title, id: was.id, sites: was.sites, read_sites: was.read_sites, auto: was.auto, rules: [...(now.rules ?? []), ...lost], tests };
+}
+/** 사용자에게 보여 줄 바뀐 곳 */
+export function changesIn(was, now) {
+  const out = [], next = new Map((now.tests ?? []).map((t) => [keyOf(t), t])), old = new Set((was.tests ?? []).map(keyOf));
+  for (const t of was.tests ?? []) { const n = next.get(keyOf(t)); if (n && n.expect !== t.expect) out.push(`시험의 기대값을 바꿈 · ${nameOf(t)}: ${t.expect} → ${n.expect}`); }
+  for (const t of now.tests ?? []) if (!old.has(keyOf(t))) out.push(`시험을 더함 · ${nameOf(t)}`);
+  for (const [k, name] of [["steps", "순서"], ["ask", "물어볼 정보"], ["rules", "규칙"]]) { const a = was[k] ?? [], b = now[k] ?? []; for (const x of b) if (!a.includes(x)) out.push(`${name}에 더함 · ${x}`); for (const x of a) if (!b.includes(x)) out.push(`${name}에서 뺌 · ${x}`); }
+  if ((was.desc ?? "") !== (now.desc ?? "")) out.push("설명을 바꿈"); return out;
+}

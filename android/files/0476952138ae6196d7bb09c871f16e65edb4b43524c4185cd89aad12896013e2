@@ -1,0 +1,124 @@
+// 이 PC 에서 고친 사본을 모쥐에서 시험한다. 모쥐코드(code/src/vm.rs)가 사본(홈의 .modu-code/vm/번호)과 명령을 주면, 모쥐가 바뀐 파일만 받아 가 명령을 실행하고 출력과 바꾼 파일을 돌려준다.
+//   모쥐코드 → 브리지(/code-pc/vm/열쇠) → 모쥐 안 서버의 /api/pty → 모쥐의 셸이 관문(192.0.2.1:8791/pc-vm/일)에서 할 일을 받는다
+// 진짜 프로젝트 폴더는 여기서 만지지 않는다. 사본을 진짜 폴더에 옮기는 것은 모쥐코드가 사용자에게 묻고 한다
+import { createHash, randomBytes } from "node:crypto";
+import { chmod, lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, sep } from "node:path";
+import { head, untar } from "./vm-rust.mjs";
+import { takes } from "./pc-web.mjs";
+
+const ONE = 10e6, ALL = 100e6, BACK = 50e6, FILES = 20000;
+const SKIP = ["node_modules", "target", ".git", "__pycache__", ".venv"];
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+/** 사본 안의 자리로 써도 되는 이름. 윈도우에서 다른 뜻이 되는 것(드라이브, 스트림, 장치 이름)도 받지 않는다 */
+export function safe(n) {
+  return typeof n === "string" && n.length > 0 && Buffer.byteLength(n) < 1000 && !/[\\:*?"<>|\x00-\x1f\x7f]/.test(n) && !/[\u202a-\u202e\u2066-\u2069]/.test(n)
+    && n.split("/").every((p) => p && p !== "." && p !== ".." && !/[. ]$/.test(p) && !/^(\.git|\.modu-code)$/i.test(p) && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p));
+}
+const pad = (n) => Buffer.alloc((512 - (n % 512)) % 512);
+/** 이름이 길면 GNU 의 긴 이름으로 적는다 */
+function entry(name, b, mode) { const n = Buffer.from(name + "\0"); return [...(n.length > 100 ? [head("././@LongLink", n.length, 0o644, "L"), n, pad(n.length), head(sha(n), b.length, mode)] : [head(name, b.length, mode)]), b, pad(b.length)]; }
+
+/** 그 사본에서 켠 채 남은 프로그램을 끈다. 다음 시험의 포트를 막지 않는다 */
+export const sweep = (tag) => `for p in $(ls -l /proc/[0-9]*/cwd 2>/dev/null | grep -F -- "-> $HOME/pc/${tag}" | sed 's|.*/proc/\\([0-9]*\\)/cwd.*|\\1|'); do kill -9 "$p" 2>/dev/null; done`;
+/** 모쥐에서 도는 것. 끝을 알리는 줄에 종료 코드를 넣어 출력의 맨 뒤에 붙인다 */
+// apart: 두 AI 가 나란히 하는 일의 한쪽. 막아 둔 제출을 사용자가 보낼 때의 열쇠의 해시다. 브라우저를 따로 쓰고, 그 브라우저는 실제 사이트로 보내지 않는다. fresh: 새로 시작한 일이라 앞의 화면을 닫는다
+export const jobScript = ({ url, id, tag, shims = "", apart = "", fresh = false }) => `J='${url}/${id}'; D="$HOME/pc/${tag}"; export LC_ALL=C.UTF-8 PATH="$HOME/.local/bin:$PATH" PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_EXECUTABLE_PATH="$HOME/.local/bin/chromium"
+bad() { curl -s -m 20 --data-binary "$1" "$J/bad" > /dev/null; exit 1; }
+mkdir -p "$D" "$HOME/.local/bin" && cd "$D" || bad '모쥐에 폴더를 만들지 못했습니다'
+${shims}${apart ? `export MODU_WEB_HOLD=${apart} MODU_WEB_SOCK="$HOME/.local/share/modu-web/${tag}/s"\n${fresh ? `[ ! -S "$MODU_WEB_SOCK" ] || browser close > /dev/null 2>&1\n` : ""}` : ""}H=$(cat "$D.at" 2>/dev/null)
+curl -sf -m 300 "$J/gone?have=$H" -o "$D.gone" || bad '모쥐가 파일 목록을 받지 못했습니다'
+if [ "$(head -n 1 "$D.gone")" = '*' ]; then cd "$HOME" && rm -rf "$D" && mkdir "$D" && cd "$D" || bad '모쥐의 사본을 비우지 못했습니다'; else while IFS= read -r f; do rm -f -- "./$f"; done < "$D.gone"; fi
+rm -f "$D.at"; curl -sf -m 300 "$J/files?have=$H" -o "$D.tar" && tar xmf "$D.tar" || bad '모쥐가 파일을 받지 못했습니다. 모쥐의 자리가 모자랄 수 있습니다'
+echo ${id} > "$D.at"; rm -f "$D.tar"; curl -sf -m 60 "$J/command" -o "$D.sh" || bad '모쥐가 명령을 받지 못했습니다'
+all() { find . \\( ${SKIP.map((n) => `-name ${n}`).join(" -o ")} \\) -prune -o -type f "$@"; }
+all -print | sort > "$D.was"; touch "$D.mark"; sleep 0.05
+cd "$HOME"; { ( cd "$D" && exec sh "$D.sh" < /dev/null ); C=$?; ${sweep(tag)}; ( cd "$D";  all -print | sort > "$D.now"; comm -23 "$D.was" "$D.now" > "$D.lost"; curl -sf -m 60 --data-binary "@$D.lost" "$J/lost" && all -newer "$D.mark" -size -${ONE / 1e6}000k -print0 | head -z -n 500 > "$D.new" && { [ ! -s "$D.new" ] || { tar cf "$D.tar" --null -T "$D.new" && curl -sf -m 120 -T "$D.tar" "$J/new"; }; } ) > /dev/null 2>&1 < /dev/null; S=$?; rm -f "$D.tar"
+printf '\\n[[modu-vm:${id}:%s:%s]]\\n' "$C" "$S"; } 2>&1 | curl -sN -m 1200 -H 'Expect:' -T - "$J/out" > /dev/null
+`;
+
+/** vm: { up(), start(명령) → 번호, stop(번호) }. wake(): 화면에 모쥐를 켜라고 한다. 켤 화면이 없으면 false */
+export function codeVm({ home, vm, wake = () => false, url = "http://192.0.2.1:8791/pc-vm", shims = "", boot = 150000, call = 60000 }) {
+  const jobs = new Map(), haves = new Map(), known = new Map(), stops = new Map(); let line = Promise.resolve();   // haves: 모쥐의 사본에 든 것. 일 번호 → { tag, map(이름 → 해시) }. 해시를 모르면 null
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function read(dir, name) {   // 바뀌지 않은 파일은 다시 읽지 않는다
+    const f = join(dir, name), s = await lstat(f, { bigint: true }).catch(() => null); if (!s?.isFile()) return null; if (s.size > ONE) throw new Error(`${name}: 모쥐에는 10 MB 까지의 파일만 보냅니다`);
+    const k = `${s.size}:${s.mtimeNs}:${s.ctimeNs}`, old = known.get(f); if (old?.k === k) return old; const b = await readFile(f), v = { k, size: b.length, hash: sha(b), mode: Number(s.mode) & 0o111 || (b[0] === 35 && b[1] === 33) ? 0o755 : 0o644 }; known.set(f, v); return v;
+  }
+  /** 사본 안에 있고, 링크를 따라 밖으로 나가지 않는 자리 */
+  async function spot(dir, name) {
+    if (!safe(name)) return null; const f = join(dir, name); let up = dirname(f), s; while (!(s = await lstat(up).catch(() => null))) up = dirname(up); const r = await realpath(up); if (r !== dir && !r.startsWith(dir + sep)) return null;
+    const have = await lstat(f).catch(() => null); return have && !have.isFile() ? null : f;
+  }
+  async function run({ dir, files, command, seconds, apart }, tell, gone) {
+    const real = await realpath(String(dir)), room = await realpath(join(home, "vm")); if (dirname(real) !== room || !/^[0-9a-f]{16}$/.test(basename(real))) throw new Error("모쥐코드가 만든 사본만 시험할 수 있습니다");
+    if (!Array.isArray(files) || files.length > FILES || typeof command !== "string" || !command.trim() || command.length > 100000) throw new Error("시험할 것이 올바르지 않습니다"); let off = false; gone(() => { off = true; });
+    let up = await vm.up(); if (!up) {
+      if (!wake()) throw new Error("모쥐가 꺼져 있어 시험하지 못했습니다. 모두의 쥐피티 화면에서 모쥐를 켜세요 (모쥐 없이 하려면 /vm off)"); tell({ note: "모쥐를 켜는 중…" });
+      for (const end = Date.now() + boot; !up && !off && Date.now() < end;) { await nap(1000); up = await vm.up(); } if (!up) throw new Error(off ? "멈췄습니다" : "모쥐가 켜지지 않아 시험하지 못했습니다");
+    }
+    const map = new Map(); let sum = 0; for (const n of files) { if (!safe(n)) { tell({ note: `모쥐에 보낼 수 없는 이름이라 뺐습니다: ${JSON.stringify(n).slice(0, 200)}` }); continue; } const v = await read(real, n); if (!v) continue; if ((sum += v.size) > ALL) throw new Error("프로젝트가 100 MB 를 넘어 모쥐에 보낼 수 없습니다"); map.set(n, v); } if (off) throw new Error("멈췄습니다");
+    const id = randomBytes(16).toString("hex"), tag = basename(real), job = { id, tag, apart: !apart ? "" : /^[0-9a-f]{64}s?$/.test(apart) ? apart : (() => { throw new Error("막이의 열쇠가 바르지 않습니다"); })(), fresh: ![...haves.values()].some((v) => v.tag === tag), dir: real, map, command, changed: [], lost: [], got: 0, tell }; jobs.set(id, job); let pty = null, timer = null;
+    const end = new Promise((ok, no) => { job.end = ok; job.bad = (m) => no(new Error(m)); }); end.catch(() => {}); gone(() => job.bad("멈췄습니다")); timer = setTimeout(() => job.bad("모쥐가 답하지 않습니다. 모쥐를 껐다 켜 보세요"), call);
+    job.moving = () => { clearTimeout(timer); timer = setTimeout(() => job.bad("모쥐에 파일을 보내는 데 너무 오래 걸립니다"), 330000); };
+    job.began = () => { clearTimeout(timer); const s = Math.min(600, Math.max(1, Number(seconds) || 120)); timer = setTimeout(() => job.end({ late: s }), s * 1000); };
+    const left = new Map([...map].map(([n, v]) => [n, v.hash])); let r = null;
+    try { pty = await vm.start(`curl -sf -m 60 '${url}/${id}/run' | sh`); r = await end; }
+    finally {
+      clearTimeout(timer); jobs.delete(id); if (r?.code === undefined || !r.synced) for (const n of left.keys()) left.set(n, null);   // 중간에 멈춘 명령이 무엇을 바꿨는지 모르므로 다음에 다시 보낸다
+      else { for (const n of job.lost) left.delete(n); for (const [n, h] of job.changed) left.set(n, h); }
+      for (const [k, v] of haves) if (v.tag === tag) haves.delete(k); haves.set(id, { tag, map: left }); if (pty) await vm.stop(pty).catch(() => {}); if (r?.code === undefined) await vm.clear?.(tag);
+    }
+    return { ...r, changed: job.changed.map((x) => x[0]), lost: job.lost };
+  }
+  // 모쥐가 멈춘 것을 알면 30분 동안 두 AI 의 browser 명령은 이 PC 의 빈 브라우저로 한다 (pc-web.mjs)
+  let down = 0; const ours = (o) => !!vm.web && !!o.apart, sends = (jobs) => jobs.some(([, l]) => l.some((s) => ["held", "release"].includes(s[0])));
+  async function onPc(o, tell, gone) {
+    const jobs = takes(o.command), tag = basename(String(o.dir)); if (jobs && sends(jobs) && !vm.web.has(tag)) { tell({ out: "[[held]][]\n" }); return { code: 0, synced: true, changed: [], lost: [] }; }
+    if (!jobs) { tell({ out: "모쥐가 멈춰 있어 이 명령은 돌리지 못했습니다. 지금은 browser 명령만 됩니다. browser <<'END' 로 open 부터 이어서 하세요\n" }); return { code: 1, synced: true, changed: [], lost: [] }; } return vm.web.run({ tag, hold: String(o.apart), jobs }, tell, gone);
+  }
+  async function first(o, tell, gone) {
+    if (!ours(o)) return run(o, tell, gone); if (down > Date.now()) return onPc(o, tell, gone); const jobs = takes(o.command); if (!jobs || sends(jobs)) return run(o, tell, gone);
+    let off = false, r = null; gone(() => { off = true; }); try { r = await run({ ...o, seconds: Math.min(Number(o.seconds) || 120, 110) }, tell, gone); } catch (e) { if (off || !/답하지 않습니다|너무 오래|연결이 끊/.test(e.message)) throw e; }
+    if (off) throw new Error("멈췄습니다"); if (r && r.late === undefined) return r; down = Date.now() + 1800000; console.error("모쥐가 답하지 않아 browser 명령을 이 PC 의 빈 브라우저로 합니다"); tell({ out: "모쥐가 답하지 않아 이 PC 의 빈 브라우저로 다시 합니다\n" }); return onPc(o, tell, gone);
+  }
+  /** 관문. 모쥐의 셸이 부른다. 일 번호를 아는 것만 받는다 */
+  async function gate(req, res) {
+    const m = /^\/pc-vm\/([0-9a-f]{32})\/(run|gone|files|command|out|lost|new|bad)(?:\?have=([0-9a-f]{0,32}))?$/.exec(req.url); if (!req.url.startsWith("/pc-vm/")) return false; const job = m && jobs.get(m[1]);
+    const say = (code, b = "", type = "text/plain; charset=utf-8") => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(b); return true; }; if (!job) { req.resume(); return say(404); }
+    const op = m[2], have = haves.get(m[3]), old = have?.tag === job.tag ? have.map : null, all = async (most) => { const a = []; let n = 0; for await (const b of req) { if ((n += b.length) > most) throw new Error("너무 큽니다"); a.push(b); } return Buffer.concat(a); };
+    if (req.method === "GET") {
+      if (op === "run") { job.moving(); return say(200, jobScript({ url, id: job.id, tag: job.tag, shims, apart: job.apart, fresh: job.fresh })); }
+      if (op === "gone") return say(200, old ? [...old.keys()].filter((n) => !job.map.has(n)).map((n) => n + "\n").join("") : "*\n");
+      if (op === "command") { job.began(); return say(200, job.command + "\n"); }
+      if (op === "files") { const out = []; let n = 0; for (const [name, v] of job.map) if (old?.get(name) !== v.hash) { out.push(...entry(name, await readFile(join(job.dir, name)), v.mode)); n++; } if (n) job.tell({ note: `모쥐에 파일 ${n}개를 보냅니다` }); return say(200, Buffer.concat([...out, Buffer.alloc(1024)]), "application/x-tar"); }
+      return say(405);
+    }
+    if (op === "bad") { job.bad((await all(1000)).toString("utf8") || "모쥐에서 시험하지 못했습니다"); return say(200); }
+    if (op === "lost") {   // 보낸 파일을 명령이 지웠으면 사본에서도 지운다
+      for (const l of (await all(5e6)).toString("utf8").split("\n")) { const n = l.replace(/^\.\//, ""), f = job.map.has(n) && await spot(job.dir, n); if (f) { await rm(f, { force: true }); job.lost.push(n); } } return say(200);
+    }
+    if (op === "new") {
+      for await (const e of untar(req)) { const n = e.name.replace(/^\.\//, ""); if (e.type !== "0" || e.size > ONE || (job.got += e.size) > BACK) continue; const f = await spot(job.dir, n); if (!f) continue; const a = []; for await (const b of e.body()) a.push(b); const b = Buffer.concat(a), h = sha(b); if (job.map.get(n)?.hash === h || job.changed.length >= 500) continue; await mkdir(dirname(f), { recursive: true }); await writeFile(f, b); if (e.mode & 0o111) await chmod(f, 0o755); job.changed.push([n, h]); }
+      return say(200);
+    }
+    if (op !== "out") return say(405); const mark = `\n[[modu-vm:${job.id}:`, dec = new TextDecoder(); let s = "";
+    for await (const b of req) {
+      s += dec.decode(b, { stream: true }); const i = s.indexOf(mark), done = i >= 0 && /^(\d+):(\d+)\]\]/.exec(s.slice(i + mark.length)); if (done) { if (i) job.tell({ out: s.slice(0, i) }); job.end({ code: +done[1], synced: done[2] === "0" }); s = ""; break; }
+      const j = s.lastIndexOf("\n"), keep = i >= 0 ? i : j >= 0 && mark.startsWith(s.slice(j)) ? j : s.length; if (keep) job.tell({ out: s.slice(0, keep) }); s = s.slice(keep);
+    }
+    if (s) job.tell({ out: s }); if (!res.destroyed) say(200); setTimeout(() => job.bad("모쥐와 연결이 끊겼습니다"), 300); return true;   // 이미 끝났으면 아무 일도 없다
+  }
+  return {
+    /** 한 번에 하나씩. 모쥐는 하나다 */
+    run(o, tell, gone) {
+      if (ours(o) && (down > Date.now() || vm.web.has(basename(String(o.dir))))) return onPc(o, tell, gone); const tag = basename(String(o.dir)), fs = [], stop = () => { for (const f of fs) f(); }, l = stops.get(tag) ?? stops.set(tag, new Set()).get(tag); let off = false; l.add(stop); fs.push(() => { off = true; }); gone(stop);
+      const r = line.then(() => { if (off) throw new Error("멈췄습니다"); return first(o, tell, (f) => { fs.push(f); if (off) f(); }); }).finally(() => l.delete(stop)); line = r.catch(() => {}); return r;
+    },
+    /** 사본을 새로 만든다. 모쥐에 남은 것(node_modules 등)도 다음에 비운다 */
+    forget(dir) { const tag = basename(String(dir)); for (const [k, v] of haves) if (v.tag === tag) haves.delete(k); },
+    /** 그 사본에서 하던 것과 기다리던 것을 멈춘다 */
+    stop(dir) { for (const f of stops.get(basename(String(dir))) ?? []) f(); },
+    gate: async (req, res) => { try { return await gate(req, res); } catch (e) { console.error("모쥐에서 시험:", e.message); if (!res.headersSent) { res.writeHead(500); res.end(); } return true; } },
+  };
+}

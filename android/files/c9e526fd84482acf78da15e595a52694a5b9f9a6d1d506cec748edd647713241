@@ -1,0 +1,120 @@
+// 모쥐 안에서 Rust 를 컴파일하고 시험한다. 모쥐코드를 켜면 ~/.local/bin 에 작은 rustc, cargo 가 놓이고, 처음 부를 때 진짜 도구를 이 PC 의 관문(/code/rust)에서 받는다.
+// PC 는 Rust 의 공식 서버에서 한 번만 받아 해시를 확인하고, 모쥐에 필요한 것만 추려 한 파일로 둔다. 모쥐는 압축 풀기가 아주 느려서(150 MB 에 46초가 넘었다) 풀어서 보낸다
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
+export const VERSION = "1.101.0-1", HOST = "aarch64-unknown-linux-gnu";
+const from = "https://static.rust-lang.org/dist/2026-12-24/", L = `lib/rustlib/${HOST}`;
+// keep: 꾸러미 안의 이름에서 앞의 두 폴더를 뺀 것
+export const PARTS = [
+  { url: `${from}rustc-1.101.0-${HOST}.tar.gz`, size: 108438534, sha: "2a86197efb0e64a15d660a7ac3b0cd9692ce587dde46b312fa382ced6e815a80", keep: (n) => /^bin\/(rustc|rustdoc)$|^lib\/[^/]+\.so[^/]*$/.test(n) || n === `${L}/bin/rust-lld` },
+  { url: `${from}rust-std-1.101.0-${HOST}.tar.gz`, size: 51132658, sha: "d6bdb326c46870974f3fdadc990a6ee6aeba72214a9c640d9a4b1025a5f8d9ee", keep: (n) => n.startsWith(`${L}/lib/`) && /\.(rlib|rmeta|so)$/.test(n) },
+  { url: `${from}cargo-1.101.0-${HOST}.tar.gz`, size: 14632869, sha: "c7dba92f269b2f21f8fb0d3448c1eb2dbc09c00e898c4eada52cf97b3fe965db", keep: (n) => n === "bin/cargo" },
+];
+// C 컴파일러 없이 rust-lld 로 잇는다. 프로그램에는 시작 코드(crt1)를 넣고 라이브러리(.so)에는 넣지 않는다
+const LD = `#!/bin/sh
+D="\${0%/*}"; s="$D/Scrt1.o"; for a; do case "$a" in -shared|-dylib) s=;; -no-pie|-static) s="$D/crt1.o";; esac; done
+exec "$D/../${L}/bin/rust-lld" -flavor gnu -dynamic-linker /lib/ld-linux-aarch64.so.1 $s "$@" -L"$D"
+`;
+const wrap = (what) => `#!/bin/sh\nD="\${0%/*}"; exec "$D/../bin/${what}" -C linker="$D/ld" -C linker-flavor=ld "$@"\n`;
+const SETUP = `#!/bin/sh
+cd "\${0%/*}" || exit 1; L=/lib/aarch64-linux-gnu
+for x in m.so.6 dl.so.2 rt.so.1 pthread.so.0 util.so.1 gcc_s.so.1; do ln -sf "$L/lib$x" "lib\${x%%.*}.so"; done
+echo "GROUP ( $L/libc.so.6 $PWD/libc_nonshared.a AS_NEEDED ( /lib/ld-linux-aarch64.so.1 ) )" > libc.so
+`;
+export const head = (name, size, mode = 0o644, type = "0", link = "") => {
+  const b = Buffer.alloc(512); let pre = ""; if (Buffer.byteLength(name) > 100) { const i = name.indexOf("/", name.length - 101); pre = name.slice(0, i); name = name.slice(i + 1); }
+  b.write(name, 0, 100); b.write(mode.toString(8).padStart(7, "0"), 100); b.write("0000000", 108); b.write("0000000", 116); b.write(size.toString(8).padStart(11, "0"), 124); b.write("00000000000", 136); b.write("        ", 148); b.write(type, 156); b.write(link, 157, 100); b.write("ustar\x0000", 257); b.write(pre, 345, 155);
+  b.write([...b].reduce((a, x) => a + x, 0).toString(8).padStart(6, "0") + "\0 ", 148); return b;
+};
+const text = (b, i, n) => { const s = b.subarray(i, i + n), z = s.indexOf(0); return s.subarray(0, z < 0 ? n : z).toString("utf8"); };
+/** tar 를 흐르는 대로 읽어 { name, size, mode, type, link, body } 를 차례로 준다. body 는 다음 것으로 가기 전에 읽는다 */
+export async function* untar(src) {
+  const it = src[Symbol.asyncIterator](); let buf = Buffer.alloc(0), long = null, longLink = null;
+  const some = async (most) => { if (!buf.length) { const r = await it.next(); if (r.done) throw new Error("파일이 중간에 끊겼습니다"); buf = r.value; } const d = buf.subarray(0, most); buf = buf.subarray(d.length); return d; };
+  const take = async (n) => { const a = []; while (n > 0) { const d = await some(n); a.push(d); n -= d.length; } return Buffer.concat(a); };
+  for (;;) {
+    const h = await take(512); if (h.every((x) => x === 0)) { for (;;) { buf = Buffer.alloc(0); if ((await it.next()).done) return; } }
+    const size = parseInt(text(h, 124, 12), 8) || 0, type = text(h, 156, 1) || "0"; let left = size;
+    const body = async function* () { while (left > 0) { const d = await some(left); left -= d.length; yield d; } };
+    const all = async () => { const a = []; for await (const d of body()) a.push(d); return Buffer.concat(a); };
+    if (type === "L") long = text(await all(), 0, size); else if (type === "K") longLink = text(await all(), 0, size);
+    else if (type === "x") { const s = (await all()).toString("utf8"); long = /^\d+ path=(.*)$/m.exec(s)?.[1] ?? long; longLink = /^\d+ linkpath=(.*)$/m.exec(s)?.[1] ?? longLink; }
+    else { const pre = text(h, 345, 155), name = long ?? (text(h, 257, 5) === "ustar" && pre && h[262] === 0 ? `${pre}/${text(h, 0, 100)}` : text(h, 0, 100)); yield { name, size, mode: parseInt(text(h, 100, 8), 8), type, link: longLink ?? text(h, 157, 100), body }; long = longLink = null; for await (const _ of body()) { /* 읽지 않은 것은 버린다 */ } }
+    await take((512 - (size % 512)) % 512);
+  }
+}
+/** 공식 꾸러미를 받아 out 에 한 tar 로 둔다. 해시가 모두 맞아야 out 이 생긴다. tell(받은 바이트, 전체 바이트) */
+export async function makeRust({ out, link, parts = PARTS, get = fetch, tell = () => {} }) {
+  await mkdir(dirname(out), { recursive: true }); const tmp = `${out}.new`, w = createWriteStream(tmp); w.on("error", () => {});
+  const put = async (b) => { if (w.errored) throw w.errored; if (!w.write(b)) await once(w, "drain"); };   // once 는 오류가 나도 끝난다
+  const file = async (name, b, mode) => { b = Buffer.from(b); await put(head(`rust/${name}`, b.length, mode)); await put(b); await put(Buffer.alloc((512 - (b.length % 512)) % 512)); };
+  try {
+    const total = parts.reduce((a, p) => a + p.size, 0); let got = 0;
+    for (const p of parts) {
+      const r = await get(p.url); if (!r.ok) throw new Error(`Rust 서버가 ${r.status} 로 답했습니다`);
+      const sha = createHash("sha256"), gz = createGunzip(), src = Readable.fromWeb(r.body); src.on("data", (d) => { sha.update(d); got += d.length; tell(got, total); }); src.on("error", (e) => gz.destroy(e)); src.pipe(gz);
+      for await (const f of untar(gz)) {
+        const n = f.name.split("/").slice(2).join("/"); if (!["0", "2"].includes(f.type) || n.split("/").includes("..") || !p.keep(n)) continue;
+        await put(head(`rust/${n}`, f.type === "2" ? 0 : f.size, f.mode & 0o777, f.type, f.type === "2" ? f.link : "")); if (f.type === "2") continue;
+        for await (const d of f.body()) await put(d); await put(Buffer.alloc((512 - (f.size % 512)) % 512));
+      }
+      if (sha.digest("hex") !== p.sha) throw new Error("받은 Rust 의 해시가 다릅니다");
+    }
+    for (const n of ["Scrt1.o", "crt1.o", "libc_nonshared.a"]) await file(`link/${n}`, await readFile(join(link, n)));
+    await file("link/ld", LD, 0o755); await file("link/rustc", wrap("rustc"), 0o755); await file("link/rustdoc", wrap("rustdoc"), 0o755); await file("link/setup.sh", SETUP, 0o755); await file(`have-${VERSION}`, "");
+    await put(Buffer.alloc(1024)); w.end(); await finished(w); await rename(tmp, out);
+  } catch (e) { w.destroy(); await rm(tmp, { force: true }).catch(() => {}); throw e; }
+}
+/** 모쥐가 받아 갈 한 묶음을 주는 관문. 아직이면 만들면서 202 와 얼마나 받았는지를 준다. 묻는 쪽이 끊어도 만들기는 계속한다. made(tell) 이 out 을 만든다 */
+export function packGate({ path, out, name, made }) {
+  let job = null, note = "", bad = null;
+  return async (req, res) => {
+    if (req.method !== "GET" || ![path, `${path}?ready`].includes(req.url)) return false;
+    const say = (code, t) => { res.writeHead(code, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(t); return true; };
+    const s = await stat(out).catch(() => null);
+    if (s && req.url.endsWith("?ready")) return say(200, "ok");
+    if (s) { res.writeHead(200, { "content-type": "application/x-tar", "content-length": s.size, "cache-control": "no-store" }); const f = createReadStream(out); f.on("error", () => res.destroy()); res.on("close", () => f.destroy()); f.pipe(res); return true; }
+    if (bad && !job) { const m = bad; bad = null; return say(500, `${name}를 받지 못했습니다: ${m}`); }
+    if (!job) { note = "0%"; job = made((a, b) => { note = `${Math.floor(a * 100 / b)}%`; }).catch((e) => { bad = e.message; console.error(`모쥐의 ${name}를 받지 못했습니다:`, e.message); }).finally(() => { job = null; }); }
+    return say(202, note);
+  };
+}
+/** 관문의 /code/rust */
+export function rustGate({ dir, make = makeRust, ...o }) { const out = join(dir, `vm-rust-${VERSION}.tar`); return packGate({ path: "/code/rust", out, name: "Rust ", made: (tell) => make({ ...o, out, tell }) }); }
+/** 셸: 묶음이 $R 에 없으면 관문에서 받아 푼다. 앞에서 D, R 을 정한다 */
+export const pull = ({ base, path, name, en = name.trim(), version, root, mb, setup = "" }) => `if [ ! -f "$R/have-${version}" ]; then
+  say() { echo "$*" >&2; }
+  mkdir -p "$D" 2>/dev/null && [ -w "$D" ] || { say "${name}가 아직 없습니다. 이 명령을 샌드박스 밖에서 한 번 실행하면 받습니다 (run this once outside the sandbox to install ${en})"; exit 75; }
+  n=0; until mkdir "$D/busy" 2>/dev/null; do n=$((n+1)); [ $n -gt 90 ] && { rmdir "$D/busy"; n=0; }; sleep 1; [ -f "$R/have-${version}" ] && exec "$0" "$@"; done
+  trap 'rm -rf "$D/busy" "$D/new" "$D/note"' EXIT; trap 'exit 130' INT TERM
+  [ "$(df -Pm "$D" | awk 'NR==2{print $4}')" -ge ${mb} ] || { say "모쥐의 자리가 모자라 ${name}를 넣지 못합니다. ${mb} MB 가 있어야 합니다"; exit 1; }
+  say "${name}를 받는 중… (처음 한 번)"; n=0; was=
+  while :; do
+    rm -rf "$D/new"; mkdir "$D/new"
+    c=$(curl -s -m 5 -o "$D/note" -w '%{http_code}' '${base}${path}?ready')
+    case "$c" in
+      200) break;;
+      202) t=$(head -c 40 "$D/note"); [ "$t" = "$was" ] || say "  PC 가 받는 중 $t"; was=$t;;
+      *) say "$(head -c 300 "$D/note" 2>/dev/null)"; say "${name}를 받지 못했습니다 ($c)"; exit 1;;
+    esac
+    n=$((n+1)); [ $n -gt 50 ] && { say "PC 가 아직 받는 중입니다. 1분쯤 뒤에 같은 명령을 다시 하세요"; exit 75; }; sleep 2
+  done
+  curl -sf -m 300 '${base}${path}' | tar xf - -C "$D/new" && [ -f "$D/new/${root}/have-${version}" ] && rm -rf "$R" && mv "$D/new/${root}" "$R" ${setup ? `&& sh "$R/${setup}" ` : ""}|| { say "${name}를 넣지 못했습니다"; exit 1; }
+  rm -rf "$D/busy" "$D/new" "$D/note"; trap - EXIT
+fi
+`;
+/** 모쥐의 ~/.local/bin/rustc, cargo, rustdoc. 진짜 도구가 없으면 먼저 받는다 */
+export const shim = (base) => `#!/bin/sh
+# modu-rust: 모쥐코드가 놓은 것. 처음 부르면 진짜 Rust ${VERSION} 을 받는다
+D="$HOME/.local/share/modu-rust"; R="$D/rust"; me="\${0##*/}"
+${pull({ base, path: "/code/rust", name: "Rust ", version: VERSION, root: "rust", mb: 600, setup: "link/setup.sh" })}case "$1" in +*) shift;; esac
+# 모쥐는 느리므로 디버그 정보와 증분 컴파일을 끈다. 사용자가 정한 값이 있으면 그대로 둔다
+: "\${CARGO_PROFILE_DEV_DEBUG=0}" "\${CARGO_INCREMENTAL=0}"; export CARGO_PROFILE_DEV_DEBUG CARGO_INCREMENTAL
+case "$me" in cargo) [ -n "$RUSTC" ] || export RUSTC="$R/link/rustc"; [ -n "$RUSTDOC" ] || export RUSTDOC="$R/link/rustdoc"; exec "$R/bin/cargo" "$@";; *) exec "$R/link/$me" "$@";; esac
+`;

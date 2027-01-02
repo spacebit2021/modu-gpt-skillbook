@@ -1,0 +1,29 @@
+// 되먹임: 막힌 칸을 AI 가 풀면 그 방법을 스킬마다 적어 둔다. 다음 실행은 처음부터 그 방법으로 하고, AI 와 스킬 제작창도 이것을 읽는다.
+// 이 기기의 파일에만 둔다. 칸 이름, 실패한 까닭의 종류, 쓴 도구의 차례만 남긴다. 적은 값과 AI 가 쓴 글은 남기지 않는다.
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+const WAYS = ["click", "fill", "type", "press", "select"], tidy = (t, n = 80) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** 실패 글 → 정해진 말. 글 속의 값이 남지 않게 한다 */
+export const kindOfFail = (w) => /read-?only/i.test(w) ? "읽기 전용" : /disabled/i.test(w) ? "잠긴 칸" : /not visible|hidden|covered|obscured/i.test(w) ? "보이지 않거나 가려짐" : /not found|no element|matches/i.test(w) ? "칸을 찾지 못함" : /timed? ?out|waited/i.test(w) ? "시간 초과" : "칸에 값이 들어가지 않음";
+export function makeLessons({ file = null, keep = 30, now = () => new Date() } = {}) {
+  let all = {}, needs = {}; if (file) try { ({ needs = {}, ...all } = JSON.parse(readFileSync(file, "utf8"))); } catch { /* 아직 없다 */ }
+  const save = () => { if (file) try { writeFileSync(`${file}.tmp`, JSON.stringify({ ...all, needs }), { mode: 0o600 }); renameSync(`${file}.tmp`, file); } catch (e) { console.error("되먹임 저장 실패:", e.message); } };
+  const list = (id) => Object.hasOwn(all, id) ? all[id] : [], same = (x, path, label) => x.path === tidy(path, 200) && x.label === tidy(label);
+  return {
+    /** 풀었다. ways: 그때 쓴 도구의 차례 */
+    add(id, { path = "", label, why = "", ways = [], by = "" }) {
+      const w = ways.filter((x, k) => WAYS.includes(x) && x !== ways[k - 1]).slice(-4); if (!label || !w.length) return false;
+      all = { ...all, [id]: [...list(id).filter((x) => !same(x, path, label)), { at: now().toISOString(), path: tidy(path, 200), label: tidy(label), why: kindOfFail(why), ways: w, by: by === "chatgpt" ? "ChatGPT" : "모두의 AI" }].slice(-keep) };
+      save(); return true;
+    },
+    /** 이 화면에서 먼저 받아 와야 하는 칸 [{ label, skill, by }]. 아직 살펴보지 않은 칸이 있으면 null. seen: 살펴본 칸 이름 */
+    needs(id, path, labels) { const x = Object.hasOwn(needs, id) ? needs[id][tidy(path, 200)] : null; return x && labels.every((l) => x.seen.includes(tidy(l))) && x.list.every((n) => n.ask) && x.optional ? x.list : null; },   // 물어볼 말이 없으면 AI 가 다시 생각한다
+    /** 비워 두어도 된다고 AI 가 알아차린 칸 */
+    optional: (id, path) => needs[id]?.[tidy(path, 200)]?.optional ?? [],
+    setNeeds(id, path, labels, got, optional = []) { const p = tidy(path, 200), was = needs[id]?.[p] ?? { seen: [], list: [] }; needs = { ...needs, [id]: Object.fromEntries([...Object.entries(needs[id] ?? {}).filter(([k]) => k !== p), [p, { seen: [...new Set([...was.seen, ...labels.map((l) => tidy(l))])].slice(-80), list: [...was.list.filter((x) => !got.some((g) => g.label === x.label)), ...got].slice(-10), optional: [...new Set([...(was.optional ?? []).filter((l) => !labels.some((x) => tidy(x) === l)), ...optional.map((l) => tidy(l))])].slice(-40) }]].slice(-20)) }; save(); },
+    /** 새로 만든 스킬로 받을 수 있게 됐다 */
+    gotBy(id, label, skill) { let hit = false; for (const x of Object.values(needs[id] ?? {})) for (const n of x.list) if (n.label === label) { n.skill = skill; hit = true; } if (hit) save(); return hit; },
+    /** 먼저 눌러야 열리는 칸인가 */
+    clickFirst: (id, path, label) => list(id).some((x) => same(x, path, label) && x.ways.includes("click")),
+    list, log: (id) => list(id).map((x) => `- "${x.label}" 칸: ${x.why} → ${x.ways.join(" 다음 ")} 로 풀었다 (${x.by})`).concat([...new Set(Object.values(needs[id] ?? {}).flatMap((x) => x.list).map((n) => `- "${n.label}" 칸: 다른 곳에서 먼저 받아 와야 한다${n.skill ? `. "${n.skill}" 스킬로 받는다` : ""}`)), ...new Set(Object.values(needs[id] ?? {}).flatMap((x) => x.optional ?? []).map((l) => `- "${l}" 칸: 비워 두어도 된다`))]).join("\n"),
+  };
+}

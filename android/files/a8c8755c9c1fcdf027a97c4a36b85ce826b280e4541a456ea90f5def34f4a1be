@@ -1,0 +1,64 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+
+export function findCodex(env = process.env, has = existsSync, platform = process.platform) {
+  const win = platform === "win32";
+  for (const dir of String(env.PATH ?? "").split(delimiter).filter((p) => p && isAbsolute(p))) {
+    const exe = join(dir, win ? "codex.exe" : "codex"); if (has(exe)) return { command: exe, args: [], env: {} };
+    if (win) { const js = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js"); if (has(js)) return { command: process.execPath, args: [js], env: { ELECTRON_RUN_AS_NODE: "1" } }; }
+  }
+  return null;
+}
+
+export function codexPc({ find = findCodex, spawn = nodeSpawn, limitMs = 15 * 60000 } = {}) {
+  let active = null, cached = null, cacheAt = 0, failed = null;
+  const has = () => !!find();
+  const cleanEnv = (extra = {}) => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(EXAONE_|MODU_CODE_|WCPU_|ELECTRON_|OPENCODE_SERVER_)/.test(k)).concat(Object.entries(extra)));
+  function start() {
+    const f = find(); if (!f) throw new Error("이 PC 에 Codex 가 없습니다");
+    const child = spawn(f.command, [...(f.args ?? []), "app-server"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: cleanEnv(f.env) });
+    let seq = 0, pending = new Map(), text = "", complete = null, exitHandler = null, closed = false;
+    child.stdout.setEncoding("utf8");
+    const stop = (why = "Codex app-server 가 끝났습니다") => { if (closed) return; closed = true; for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(why)); } pending.clear(); child.stdin.end(); child.kill(); };
+    child.on("error", (e) => { stop(`Codex 를 켜지 못했습니다: ${e.message}`); exitHandler?.(`Codex 를 켜지 못했습니다: ${e.message}`); }); child.stdin.on("error", (e) => stop(`Codex 에 보낼 수 없습니다: ${e.message}`)); child.on("exit", () => { stop(); exitHandler?.("Codex app-server 가 끝났습니다"); });
+    child.stdout.on("data", (chunk) => { text += chunk; for (let i; (i = text.indexOf("\n")) >= 0; text = text.slice(i + 1)) { let m; try { m = JSON.parse(text.slice(0, i)); } catch { continue; } if (m.id != null) { const p = pending.get(m.id); if (p) { pending.delete(m.id); clearTimeout(p.timer); m.error ? p.reject(new Error(m.error.message ?? "Codex 오류")) : p.resolve(m.result ?? {}); } } else if (m.method === "account/login/completed") complete?.(m.params ?? {}); } });
+    const rpc = (method, params = {}) => new Promise((resolve, reject) => { if (closed) return reject(new Error("Codex app-server 가 끝났습니다")); const id = ++seq, timer = setTimeout(() => { pending.delete(id); reject(new Error("Codex 응답 시간이 초과되었습니다")); }, 20000); timer.unref?.(); pending.set(id, { resolve, reject, timer }); child.stdin.write(JSON.stringify({ id, method, params }) + "\n"); });
+    const notify = (method) => { if (!closed) child.stdin.write(JSON.stringify({ method }) + "\n"); };
+    return { child, rpc, notify, stop, onComplete: (f) => { complete = f; }, onExit: (f) => { exitHandler = f; } };
+  }
+  const result = (login, waiting = false, url = null) => ({ has: has(), login, waiting, url, failed });
+  async function initialize(s) { await s.rpc("initialize", { clientInfo: { name: "modu", version: "1" } }); s.notify("initialized"); }
+  async function state() {
+    if (active) return result(false, true, active.url);
+    if (Date.now() - cacheAt < 3000 && cached !== null) return result(cached);
+    let s; try { s = start(); await initialize(s); const a = await s.rpc("account/read", { refreshToken: false }); cached = a.account != null; cacheAt = Date.now(); if (cached) failed = null; return result(cached); }
+    catch (e) { failed = e.message; return result(false); } finally { s?.stop(); }
+  }
+  async function cancel(why = "로그인을 그만두었습니다") {
+    const a = active; if (!a) return { cancelled: false };
+    active = null; a.cancelled = true; failed = why; a.settleReady(result(false));
+    if (a.loginId != null && a.s) await Promise.race([a.s.rpc("account/login/cancel", { loginId: a.loginId }).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+    clearTimeout(a.timer); a.s?.stop(); a.resolve(result(false)); return { cancelled: true };
+  }
+  async function login() {
+    if (active) { const a = active; await a.ready; return a.readyResult; }
+    failed = null; let resolveDone, resolveReady;
+    const done = new Promise((r) => { resolveDone = r; }), ready = new Promise((r) => { resolveReady = r; });
+    const a = { url: null, loginId: null, resolve: resolveDone, resolveReady, ready, readyResult: null, cancelled: false, s: null }; active = a;
+    a.timer = setTimeout(() => cancel("15분 안에 로그인하지 않아 그만두었습니다"), limitMs); a.timer.unref?.();
+    const settleReady = (v) => { a.readyResult ??= v; resolveReady(a.readyResult); }; a.settleReady = settleReady;
+    (async () => {
+      try {
+        a.s = start(); a.s.onExit((why) => { if (active !== a) return; failed = why; active = null; settleReady(result(false)); resolveDone(result(false)); }); await initialize(a.s); if (active !== a) return; const account = await a.s.rpc("account/read", { refreshToken: false }); if (active !== a) return;
+        if (account.account != null) { cached = true; cacheAt = Date.now(); clearTimeout(a.timer); active = null; settleReady(result(true)); resolveDone(result(true)); a.s.stop(); return; }
+        const r = await a.s.rpc("account/login/start", { type: "chatgpt" }); if (active !== a) return; a.loginId = r.loginId; a.url = r.authUrl;
+        if (typeof a.url !== "string" || !a.url.startsWith("https://auth.openai.com/")) throw new Error("Codex 가 준 로그인 주소가 OpenAI 의 것이 아닙니다");
+        settleReady(result(false, true, a.url));
+        a.s.onComplete((p) => { if (active !== a || (p.loginId != null && p.loginId !== a.loginId)) return; if (p.success) { cached = true; cacheAt = Date.now(); failed = null; } else failed = `로그인하지 못했습니다: ${String(p.error ?? "까닭을 알려 주지 않았습니다").slice(0, 300)}`; clearTimeout(a.timer); active = null; a.s.stop(); resolveDone(result(!!p.success)); });
+      } catch (e) { if (active !== a) return; failed = e.message; active = null; settleReady(result(false)); resolveDone(result(false)); a.s?.stop(); }
+    })();
+    a.readyResult = await ready; return a.readyResult;
+  }
+  return { has, state, login, cancel };
+}

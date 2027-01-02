@@ -1,0 +1,31 @@
+// 모쥐코드(code/)가 모쥐 터미널로 보내는 신호를 읽는다. 터미널에는 보이지 않는 글(OSC 777)이고, 대화창이 켤 때 준 번호가 붙은 것만 믿는다
+const MOST = 1 << 24;   // 사이트 화면의 그림이 들어 있는 신호는 수백 KB 다
+/** on(신호): 신호가 하나 올 때마다 부른다. 돌려주는 함수에 터미널의 출력을 나뉜 대로 넣는다 */
+export function codeFeed(nonce, on) {
+  const head = `\x1b]777;modu-code;${nonce};`; let buf = "";
+  return (text) => {
+    buf += text;
+    for (;;) {
+      const i = buf.indexOf(head); if (i < 0) { buf = buf.slice(-head.length); return; }
+      const j = buf.indexOf("\x07", i); if (j < 0) { buf = buf.length - i > MOST ? "" : buf.slice(i); return; }
+      let v = null; try { v = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(buf.slice(i + head.length, j)), (c) => c.charCodeAt(0)))); } catch { /* 깨진 신호 */ }
+      buf = buf.slice(j + 1); if (v && typeof v === "object") on(v);
+    }
+  };
+}
+export const newNonce = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** 터미널에 넣을 글. 여러 줄은 붙여넣기로 넣어 한 질문이 되게 한다. 제어 문자는 뺀다 */
+export const typed = (s) => `\x1b[200~${s.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")}\x1b[201~\r`;
+const READY = "\x1b[?2004h";   // 모쥐코드가 입력을 다시 받기 시작할 때 터미널에 보내는 글
+/** 답을 보이지 않는 명령(AI 바꾸기, 계획 먼저)을 하나씩 보낸다. 앞의 명령이 끝나고 입력을 다시 받기 전에 다음 글을 넣으면 그 글이 사라진다
+ *  run(글): 차례가 되면 보낸다. wait(): 모두 끝날 때까지. signal(신호): 이 명령의 신호면 true. output(글): 터미널의 출력. 모쥐 가 바쁘면 1분 넘게 걸리기도 하므로 끝날 때까지 기다린다. 끝난 뒤 READY 가 안 오면 rest 만큼만 기다린다 */
+export function quietly(send, { rest = 1500 } = {}) {
+  let now = null, last = Promise.resolve();
+  const end = () => { const n = now; if (!n) return; now = null; clearTimeout(n.timer); n.ok(); };
+  return {
+    run: (text) => last = last.then(() => new Promise((ok) => { now = { ok, done: false, tail: "", timer: 0 }; send(text); })),
+    wait: () => last,
+    signal(v) { if (!now) return false; if (v.off) end(); else if (v.done && !now.done) { now.done = true; now.timer = setTimeout(end, rest); } return true; },
+    output(text) { if (!now?.done) return; now.tail += text; if (now.tail.includes(READY)) end(); else now.tail = now.tail.slice(-READY.length); },
+  };
+}

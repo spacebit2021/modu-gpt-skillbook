@@ -1,0 +1,43 @@
+// 휴대폰 앱: 앱 안의 모쥐에서 모쥐코드를 켜고 대화창과 잇는다. 대화창 쪽은 PC 의 폴더를 열 때와 같은 code-pc.mjs 이고, 여기서는 그 "프로그램" 을 모쥐 안에 켠다.
+//   브리지 → 모쥐 안 서버의 /api/pty → 모쥐의 셸이 관문(192.0.2.1:8791/code-far/열쇠)에서 말을 받고(in) 신호를 보낸다(out). 화면을 꺼도 모쥐가 켜져 있으면 이어진다
+import { EventEmitter } from "node:events";
+import { randomBytes } from "node:crypto";
+
+export const ROOT = "모쥐의 ~/work", EASY = "모쥐의 ~/general";   // EASY: 일반 창이 쓰는 빈 폴더
+/** 모쥐에서 도는 것. 모쥐코드가 끝나면 in 을 관문이 닫아 셸도 끝난다 */
+// easy: 일반 창이 시킨다. 앞 대화를 잇지 않고 남기지도 않는다
+export const farScript = ({ url, key, nonce, code, easy = false }) => `J='${url}/${key}'; export LC_ALL=C.UTF-8 PATH="$HOME/.local/bin:$PATH"; E=$(mktemp)
+if ! curl -sf -m 60 '${code}' -o "$E" || ! sh "$E" > "$E.log" 2>&1; then curl -s -m 20 --data-binary "@$E.log" "$J/bad" > /dev/null; rm -f "$E" "$E.log"; exit 1; fi
+mkdir -p "$HOME/${easy ? "general" : "work"}" && cd "$HOME/${easy ? "general" : "work"}"; curl -sN "$J/in" | ${easy ? "MODU_CODE_NO_KEEP=1 " : ""}MODU_CODE_PIPE=1 MODU_CODE_WEB='${code}/search' MODU_CODE_LINK=${nonce} "$HOME/.local/bin/modu-code"${easy ? "" : " -c"} 2> "$E" | curl -sN -H 'Expect:' -T - "$J/out" > /dev/null
+tail -c 2000 "$E" | curl -s -m 20 --data-binary @- "$J/end" > /dev/null; rm -f "$E" "$E.log"
+`;
+/** vm: code-vm.mjs 의 것과 같다. spawn(nonce) 는 child_process 의 것처럼 쓴다. bin: 모쥐코드 파일이 앱에 있는가 */
+export function codeFar({ vm, url = "http://192.0.2.1:8791/code-far", code = "http://192.0.2.1:8791/code", boot = 150000, begin = 90000, look = 20000 }) {
+  const open = new Map(), nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  function spawn(nonce, easy = false) {
+    const key = randomBytes(24).toString("hex"), p = new EventEmitter(), s = { nonce, easy, to: null, wait: [], shut: false, over: false, pty: null, timer: null, err: "" }; p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); open.set(key, s); s.p = p;
+    const end = (why, c = why ? 1 : 0) => { if (s.over) return; s.over = true; clearTimeout(s.timer); clearInterval(s.watch); open.delete(key); s.to?.end(); if (why) p.stderr.emit("data", Buffer.from(why)); p.emit("close", c); if (s.pty) vm.stop(s.pty).catch(() => {}); }; s.end = end;
+    p.stdin = Object.assign(new EventEmitter(), { write: (t) => { if (s.to) s.to.write(t); else s.wait.push(t); }, end: () => { s.shut = true; if (s.to) s.to.end(); else if (!s.out) end(null); } }); p.kill = () => end(null);
+    (async () => {
+      for (const t = Date.now() + boot; !await vm.up(); await nap(1000)) if (s.over) return; else if (Date.now() > t) return end("모쥐가 켜지지 않아 모쥐코드를 켜지 못했습니다. 앱을 껐다 켜 보세요"); if (s.over) return;
+      s.timer = setTimeout(() => end("모쥐 안의 모쥐코드가 답하지 않습니다. 다시 눌러 주세요"), begin); const id = await vm.start(`curl -sf -m 60 '${url}/${key}/run' | sh`); if (s.over) return void vm.stop(id).catch(() => {}); s.pty = id;
+      let bad = 0; s.watch = setInterval(async () => { if (await vm.up()) bad = 0; else if (++bad >= 6) end("모쥐가 꺼졌습니다. 다시 눌러 켜 주세요"); }, look); s.watch.unref?.();   // 바쁘면 한두 번은 답하지 못한다
+    })().catch((e) => end(`모쥐코드를 켜지 못했습니다: ${e.message}`));
+    return p;
+  }
+  /** 관문. 열쇠를 아는 셸만 쓴다 */
+  async function gate(req, res) {
+    if (!req.url.startsWith("/code-far/")) return false; const m = /^\/code-far\/([0-9a-f]{48})\/(run|in|out|end|bad)$/.exec(req.url), s = m && open.get(m[1]), say = (c, b = "") => { res.writeHead(c, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); res.end(b); return true; }; if (!s) { req.resume(); return say(404); }
+    const op = m[2], text = async () => { let b = ""; for await (const c of req.setEncoding("utf8")) if (b.length < 4000) b += c; return b.slice(-2000).trim(); };
+    if (req.method === "GET") {
+      if (op === "run") return say(200, farScript({ url, key: m[1], nonce: s.nonce, code, easy: s.easy })); if (op !== "in" || s.to) return say(405);
+      res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" }); res.flushHeaders(); s.to = res; for (const t of s.wait.splice(0)) res.write(t); if (s.shut) res.end(); return true;
+    }
+    if (op === "bad") { s.end(await text() || "모쥐코드를 받지 못했습니다"); return say(200); }
+    if (op === "end") { const t = await text(); say(200); s.end(s.shut ? null : t || null); return true; }
+    if (op !== "out" || s.out) return say(405); s.out = true; clearTimeout(s.timer);
+    try { for await (const b of req) s.p.stdout.emit("data", b); } catch { /* 모쥐가 꺼졌다 */ } if (!res.destroyed) say(200);
+    s.to?.end(); setTimeout(() => s.end(s.shut ? null : "모쥐와 연결이 끊겼습니다. 다시 눌러 켜 주세요"), 5000).unref?.(); return true;   // 잘 끝났으면 그 안에 end 가 온다
+  }
+  return { spawn, gate: async (req, res) => { try { return await gate(req, res); } catch (e) { console.error("모쥐 안의 모쥐코드:", e.message); if (!res.headersSent) { res.writeHead(500); res.end(); } return true; } } };
+}
